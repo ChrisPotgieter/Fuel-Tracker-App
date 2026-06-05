@@ -1,27 +1,29 @@
-import React, { useState } from 'react';
+import { StatusBar } from "expo-status-bar";
+import { useState } from "react";
 import {
-  View,
-  Text,
-  StyleSheet,
-  ImageBackground,
+  Dimensions,
   Image,
-  TouchableOpacity,
+  ImageBackground,
   KeyboardAvoidingView,
   Platform,
   ScrollView,
-  Dimensions,
-} from 'react-native';
-import { StatusBar } from 'expo-status-bar';
-import { useSafeAreaInsets } from 'react-native-safe-area-context';
+  StyleSheet,
+  Text,
+  TouchableOpacity,
+  View,
+} from "react-native";
+import { useSafeAreaInsets } from "react-native-safe-area-context";
 
-import { Button } from '@/components/common/Button';
-import { Input } from '@/components/common/Input';
-import { UserIcon, LockIcon, ArrowIcon } from '@/components/common/Icons';
-import { Colors } from '@/theme/colors';
-import { Spacing } from '@/theme/spacing';
-import { Typography } from '@/theme/typography';
+import AuthService from "../../app/services/authService";
 
-const { height: SCREEN_HEIGHT, width: SCREEN_WIDTH } = Dimensions.get('window');
+import { Button } from "@/components/common/Button";
+import { ArrowIcon, LockIcon, UserIcon } from "@/components/common/Icons";
+import { Input } from "@/components/common/Input";
+import { Colors } from "@/theme/colors";
+import { Spacing } from "@/theme/spacing";
+import { Typography } from "@/theme/typography";
+
+const { height: SCREEN_HEIGHT, width: SCREEN_WIDTH } = Dimensions.get("window");
 
 interface LoginScreenProps {
   onForgotPassword?: () => void;
@@ -29,37 +31,55 @@ interface LoginScreenProps {
 }
 
 export function LoginScreen({ onForgotPassword, onLogin }: LoginScreenProps) {
-  const [email, setEmail] = useState('');
-  const [password, setPassword] = useState('');
+  const [email, setEmail] = useState("");
+  const [password, setPassword] = useState("");
+  const [loading, setLoading] = useState(false);
   const insets = useSafeAreaInsets();
 
-  const handleLogin = () => {
-    console.log('Login pressed', { email, password });
-    onLogin?.(email, password);
+  const handleLogin = async () => {
+    try {
+      setLoading(true);
+      const user = await AuthService.login(email, password);
+    } catch (error) {
+      alert(error);
+    } finally {
+      setLoading(false);
+    }
   };
 
-  const handleForgotPassword = () => {
-    console.log('Forgot password pressed');
-    onForgotPassword?.();
+  const handleForgotPassword = async () => {
+    try {
+      if (!email) {
+        console.log("Enter email first");
+        return;
+      }
+
+      await AuthService.forgotPassword(email);
+      console.log("Password reset email sent");
+
+      onForgotPassword?.();
+    } catch (error) {
+      console.log("Forgot password error:", error);
+    }
   };
 
   return (
     <ImageBackground
-      source={require('@/assets/images/frsm/FRSM_LOGIN.png')}
+      source={require("@/assets/images/frsm/FRSM_LOGIN.png")}
       style={styles.backgroundImage}
       resizeMode="cover"
     >
       <StatusBar style="dark" />
-      
+
       <KeyboardAvoidingView
         style={styles.keyboardView}
-        behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
-        keyboardVerticalOffset={Platform.OS === 'ios' ? 0 : 20}
+        behavior={Platform.OS === "ios" ? "padding" : "height"}
+        keyboardVerticalOffset={Platform.OS === "ios" ? 0 : 20}
       >
         <ScrollView
           contentContainerStyle={[
             styles.scrollContent,
-            { paddingTop: insets.top + Spacing.xl }
+            { paddingTop: insets.top + Spacing.xl },
           ]}
           showsVerticalScrollIndicator={false}
           keyboardShouldPersistTaps="handled"
@@ -68,7 +88,7 @@ export function LoginScreen({ onForgotPassword, onLogin }: LoginScreenProps) {
           <View style={styles.content}>
             <View style={styles.logoContainer}>
               <Image
-                source={require('@/assets/images/frsm/FRSM_logo.png')}
+                source={require("@/assets/images/frsm/FRSM_logo.png")}
                 style={styles.logo}
                 resizeMode="contain"
               />
@@ -137,11 +157,11 @@ const styles = StyleSheet.create({
   content: {
     flex: 1,
     paddingHorizontal: Spacing.xxl,
-    justifyContent: 'center',
+    justifyContent: "center",
     paddingBottom: SCREEN_HEIGHT * 0.15,
   },
   logoContainer: {
-    alignItems: 'center',
+    alignItems: "center",
     marginBottom: Spacing.huge,
   },
   logo: {
@@ -149,21 +169,21 @@ const styles = StyleSheet.create({
     height: 180,
   },
   headerContainer: {
-    alignItems: 'center',
+    alignItems: "center",
     marginBottom: Spacing.huge,
   },
   title: {
     ...Typography.h2,
     color: Colors.text.primary,
     marginBottom: Spacing.xs,
-    fontWeight: '700',
+    fontWeight: "700",
   },
   subtitle: {
     ...Typography.body,
     color: Colors.text.secondary,
   },
   formContainer: {
-    width: '100%',
+    width: "100%",
   },
   passwordInput: {
     marginTop: Spacing.xl,
@@ -172,7 +192,7 @@ const styles = StyleSheet.create({
     marginTop: Spacing.xxxl,
   },
   forgotPasswordButton: {
-    alignSelf: 'center',
+    alignSelf: "center",
     marginTop: Spacing.xxl,
     padding: Spacing.sm,
   },

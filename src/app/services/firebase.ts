@@ -1,0 +1,12 @@
+import { initializeApp } from "firebase/app";
+
+const firebaseConfig = {
+  apiKey: "AIzaSyBKWTFc8A1pYuyM9PNvJrzrYQ7Y3esDo0Q",
+  authDomain: "ftsm-web-platform.firebaseapp.com",
+  projectId: "ftsm-web-platform",
+  storageBucket: "ftsm-web-platform.firebasestorage.app",
+  messagingSenderId: "864589195467",
+  appId: "1:864589195467:web:39dbe419610b181010134e",
+};
+
+export const app = initializeApp(firebaseConfig);
