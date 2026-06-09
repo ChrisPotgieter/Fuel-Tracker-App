@@ -14,8 +14,6 @@ import {
 } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
-import AuthService from "../../app/services/authService";
-
 import { Button } from "@/components/common/Button";
 import { ArrowIcon, LockIcon, UserIcon } from "@/components/common/Icons";
 import { Input } from "@/components/common/Input";
@@ -33,34 +31,16 @@ interface LoginScreenProps {
 export function LoginScreen({ onForgotPassword, onLogin }: LoginScreenProps) {
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
-  const [loading, setLoading] = useState(false);
   const insets = useSafeAreaInsets();
 
-  const handleLogin = async () => {
-    try {
-      setLoading(true);
-      const user = await AuthService.login(email, password);
-    } catch (error) {
-      alert(error);
-    } finally {
-      setLoading(false);
-    }
+  const handleLogin = () => {
+    console.log("Login pressed", { email, password });
+    onLogin?.(email, password);
   };
 
-  const handleForgotPassword = async () => {
-    try {
-      if (!email) {
-        console.log("Enter email first");
-        return;
-      }
-
-      await AuthService.forgotPassword(email);
-      console.log("Password reset email sent");
-
-      onForgotPassword?.();
-    } catch (error) {
-      console.log("Forgot password error:", error);
-    }
+  const handleForgotPassword = () => {
+    console.log("Forgot password pressed");
+    onForgotPassword?.();
   };
 
   return (

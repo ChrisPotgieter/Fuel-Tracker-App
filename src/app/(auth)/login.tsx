@@ -7,5 +7,15 @@ export default function Login() {
     router.push('/(auth)/forgot-password');
   };
 
-  return <LoginScreen onForgotPassword={handleForgotPassword} />;
+  const handleLogin = (email: string, password: string) => {
+    console.log('Login attempt:', { email, password });
+    router.replace('/(main)/home');
+  };
+
+  return (
+    <LoginScreen 
+      onForgotPassword={handleForgotPassword}
+      onLogin={handleLogin}
+    />
+  );
 }
