@@ -39,13 +39,23 @@ export function Input({
   showPasswordToggle = false,
   containerStyle,
   inputStyle,
+  onBlur: externalOnBlur,
+  onFocus: externalOnFocus,
   ...rest
 }: InputProps) {
   const [isFocused, setIsFocused] = useState(false);
   const [isPasswordVisible, setIsPasswordVisible] = useState(false);
 
-  const handleFocus = () => setIsFocused(true);
-  const handleBlur = () => setIsFocused(false);
+  const handleFocus = (e: any) => {
+    setIsFocused(true);
+    externalOnFocus?.(e);
+  };
+  
+  const handleBlur = (e: any) => {
+    setIsFocused(false);
+    externalOnBlur?.(e);
+  };
+  
   const togglePasswordVisibility = () => setIsPasswordVisible(!isPasswordVisible);
 
   const inputContainerStyles = [
@@ -143,7 +153,8 @@ const styles = StyleSheet.create({
     ...Typography.body,
     color: Colors.text.primary,
     paddingVertical: Spacing.lg,
-  },
+    outlineStyle: 'none',
+  } as any,
   errorText: {
     ...Typography.caption,
     color: Colors.status.error,

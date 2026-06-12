@@ -166,10 +166,9 @@ type TransactionTab = 'storage' | 'transfer';
 
 interface HomeScreenProps {
   onMenuPress?: () => void;
-  onNotificationPress?: () => void;
 }
 
-export function HomeScreen({ onMenuPress, onNotificationPress }: HomeScreenProps) {
+export function HomeScreen({ onMenuPress }: HomeScreenProps) {
   const [activeTab, setActiveTab] = useState<TransactionTab>('storage');
   const [activeTankIndex, setActiveTankIndex] = useState(0);
   const flatListRef = useRef<FlatList>(null);
@@ -190,8 +189,6 @@ export function HomeScreen({ onMenuPress, onNotificationPress }: HomeScreenProps
       <AppHeader
         title="FRSM"
         onMenuPress={onMenuPress}
-        onNotificationPress={onNotificationPress}
-        notificationCount={3}
       />
 
       <ScrollView 

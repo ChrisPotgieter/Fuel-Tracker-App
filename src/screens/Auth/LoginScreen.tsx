@@ -28,14 +28,70 @@ interface LoginScreenProps {
   onLogin?: (email: string, password: string) => void;
 }
 
+interface FormErrors {
+  email: string;
+  password: string;
+}
+
 export function LoginScreen({ onForgotPassword, onLogin }: LoginScreenProps) {
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
+  const [errors, setErrors] = useState<FormErrors>({ email: "", password: "" });
+  const [touched, setTouched] = useState({ email: false, password: false });
   const insets = useSafeAreaInsets();
 
+  const validateEmail = (value: string): string => {
+    if (!value.trim()) {
+      return "Email / Username is required";
+    }
+    return "";
+  };
+
+  const validatePassword = (value: string): string => {
+    if (!value) {
+      return "Password is required";
+    }
+    if (value.length < 6) {
+      return "Password must be at least 6 characters";
+    }
+    return "";
+  };
+
+  const handleEmailChange = (value: string) => {
+    setEmail(value);
+    if (touched.email) {
+      setErrors(prev => ({ ...prev, email: validateEmail(value) }));
+    }
+  };
+
+  const handlePasswordChange = (value: string) => {
+    setPassword(value);
+    if (touched.password) {
+      setErrors(prev => ({ ...prev, password: validatePassword(value) }));
+    }
+  };
+
+  const handleEmailBlur = () => {
+    setTouched(prev => ({ ...prev, email: true }));
+    setErrors(prev => ({ ...prev, email: validateEmail(email) }));
+  };
+
+  const handlePasswordBlur = () => {
+    setTouched(prev => ({ ...prev, password: true }));
+    setErrors(prev => ({ ...prev, password: validatePassword(password) }));
+  };
+
   const handleLogin = () => {
-    console.log("Login pressed", { email, password });
-    onLogin?.(email, password);
+    const emailError = validateEmail(email);
+    const passwordError = validatePassword(password);
+    
+    setTouched({ email: true, password: true });
+    setErrors({ email: emailError, password: passwordError });
+
+    if (!emailError && !passwordError) {
+      console.log("Login pressed", { email, password });
+      onLogin?.(email, password);
+    }
   };
 
   const handleForgotPassword = () => {
@@ -83,20 +139,24 @@ export function LoginScreen({ onForgotPassword, onLogin }: LoginScreenProps) {
               <Input
                 placeholder="Email / Username"
                 value={email}
-                onChangeText={setEmail}
+                onChangeText={handleEmailChange}
+                onBlur={handleEmailBlur}
                 leftIcon={<UserIcon />}
                 keyboardType="email-address"
                 autoComplete="email"
+                error={touched.email ? errors.email : undefined}
               />
 
               <Input
                 placeholder="Password"
                 value={password}
-                onChangeText={setPassword}
+                onChangeText={handlePasswordChange}
+                onBlur={handlePasswordBlur}
                 leftIcon={<LockIcon />}
                 secureTextEntry
                 showPasswordToggle
                 containerStyle={styles.passwordInput}
+                error={touched.password ? errors.password : undefined}
               />
 
               <Button

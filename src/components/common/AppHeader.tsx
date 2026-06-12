@@ -16,45 +16,43 @@ import { Typography } from '@/theme/typography';
 interface AppHeaderProps {
   title?: string;
   onMenuPress?: () => void;
-  onNotificationPress?: () => void;
-  notificationCount?: number;
+  showBackButton?: boolean;
+  onBackPress?: () => void;
 }
 
 export function AppHeader({
   title = 'FRSM',
   onMenuPress,
-  onNotificationPress,
-  notificationCount = 0,
+  showBackButton = false,
+  onBackPress,
 }: AppHeaderProps) {
   const insets = useSafeAreaInsets();
 
   return (
     <View style={[styles.container, { paddingTop: insets.top + Spacing.sm }]}>
       <View style={styles.content}>
-        <TouchableOpacity
-          style={styles.iconButton}
-          onPress={onMenuPress}
-          hitSlop={{ top: 10, bottom: 10, left: 10, right: 10 }}
-        >
-          <Ionicons name="menu" size={26} color={Colors.primary} />
-        </TouchableOpacity>
+        {showBackButton ? (
+          <TouchableOpacity
+            style={styles.iconButton}
+            onPress={onBackPress}
+            hitSlop={{ top: 10, bottom: 10, left: 10, right: 10 }}
+          >
+            <Ionicons name="arrow-back" size={26} color={Colors.primary} />
+          </TouchableOpacity>
+        ) : (
+          <TouchableOpacity
+            style={styles.iconButton}
+            onPress={onMenuPress}
+            hitSlop={{ top: 10, bottom: 10, left: 10, right: 10 }}
+          >
+            <Ionicons name="menu" size={26} color={Colors.primary} />
+          </TouchableOpacity>
+        )}
 
         <Text style={styles.title}>{title}</Text>
 
-        <TouchableOpacity
-          style={styles.iconButton}
-          onPress={onNotificationPress}
-          hitSlop={{ top: 10, bottom: 10, left: 10, right: 10 }}
-        >
-          <Ionicons name="notifications-outline" size={24} color={Colors.primary} />
-          {notificationCount > 0 && (
-            <View style={styles.badge}>
-              <Text style={styles.badgeText}>
-                {notificationCount > 9 ? '9+' : notificationCount}
-              </Text>
-            </View>
-          )}
-        </TouchableOpacity>
+        {/* Empty view for spacing balance */}
+        <View style={styles.iconButton} />
       </View>
     </View>
   );
@@ -86,32 +84,12 @@ const styles = StyleSheet.create({
   },
   iconButton: {
     padding: Spacing.xs,
-    position: 'relative',
+    width: 34,
   },
   title: {
     ...Typography.h3,
     color: Colors.primary,
     fontWeight: '700',
     letterSpacing: 1,
-  },
-  badge: {
-    position: 'absolute',
-    top: 0,
-    right: 0,
-    backgroundColor: Colors.status.error,
-    borderRadius: 10,
-    minWidth: 18,
-    height: 18,
-    alignItems: 'center',
-    justifyContent: 'center',
-    paddingHorizontal: 4,
-    borderWidth: 2,
-    borderColor: Colors.white,
-  },
-  badgeText: {
-    ...Typography.caption,
-    color: Colors.white,
-    fontSize: 10,
-    fontWeight: '700',
   },
 });
