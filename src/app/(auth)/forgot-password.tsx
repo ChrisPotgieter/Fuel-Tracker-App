@@ -1,6 +1,7 @@
-import { router } from 'expo-router';
+import { router } from "expo-router";
 
-import { ForgotPasswordScreen } from '@/screens/Auth/ForgotPasswordScreen';
+import { ForgotPasswordScreen } from "@/screens/Auth/ForgotPasswordScreen";
+import AuthService from "../services/authService";
 
 export default function ForgotPassword() {
   const handleBack = () => {
@@ -8,13 +9,8 @@ export default function ForgotPassword() {
   };
 
   const handleSubmit = (email: string) => {
-    console.log('Password reset requested for:', email);
+    return AuthService.forgotPassword(email);
   };
 
-  return (
-    <ForgotPasswordScreen
-      onBack={handleBack}
-      onSubmit={handleSubmit}
-    />
-  );
+  return <ForgotPasswordScreen onBack={handleBack} onSubmit={handleSubmit} />;
 }

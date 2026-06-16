@@ -1,66 +1,69 @@
-import React, { useState } from 'react';
+import { StatusBar } from "expo-status-bar";
+import { useState } from "react";
 import {
-  View,
-  Text,
-  StyleSheet,
-  ImageBackground,
+  Dimensions,
   Image,
-  TouchableOpacity,
+  ImageBackground,
   KeyboardAvoidingView,
   Platform,
   ScrollView,
-  Dimensions,
-} from 'react-native';
-import { StatusBar } from 'expo-status-bar';
-import { useSafeAreaInsets } from 'react-native-safe-area-context';
+  StyleSheet,
+  Text,
+  TouchableOpacity,
+  View,
+} from "react-native";
+import { useSafeAreaInsets } from "react-native-safe-area-context";
 
-import { Button } from '@/components/common/Button';
-import { Input } from '@/components/common/Input';
-import { EmailIcon, BackArrowIcon } from '@/components/common/Icons';
-import { Colors } from '@/theme/colors';
-import { Spacing } from '@/theme/spacing';
-import { Typography } from '@/theme/typography';
+import { Button } from "@/components/common/Button";
+import { BackArrowIcon, EmailIcon } from "@/components/common/Icons";
+import { Input } from "@/components/common/Input";
+import { Colors } from "@/theme/colors";
+import { Spacing } from "@/theme/spacing";
+import { Typography } from "@/theme/typography";
 
-const { height: SCREEN_HEIGHT, width: SCREEN_WIDTH } = Dimensions.get('window');
+const { height: SCREEN_HEIGHT, width: SCREEN_WIDTH } = Dimensions.get("window");
 
 interface ForgotPasswordScreenProps {
   onBack?: () => void;
   onSubmit?: (email: string) => void;
 }
 
-export function ForgotPasswordScreen({ onBack, onSubmit }: ForgotPasswordScreenProps) {
-  const [email, setEmail] = useState('');
+export function ForgotPasswordScreen({
+  onBack,
+  onSubmit,
+}: ForgotPasswordScreenProps) {
+  const [email, setEmail] = useState("");
   const [isSubmitted, setIsSubmitted] = useState(false);
   const insets = useSafeAreaInsets();
 
   const handleSubmit = () => {
-    console.log('Reset password for:', email);
+    console.log("Reset password for:", email);
     onSubmit?.(email);
     setIsSubmitted(true);
   };
 
   const handleBack = () => {
-    console.log('Back to login pressed');
+    console.log("Back to login pressed");
     onBack?.();
   };
 
   return (
     <ImageBackground
-      source={require('@/assets/images/frsm/FRSM_LOGIN.png')}
+      source={require("@/assets/images/frsm/FRSM_LOGIN.png")}
       style={styles.backgroundImage}
       resizeMode="cover"
     >
       <StatusBar style="dark" />
-      
+
       <KeyboardAvoidingView
         style={styles.keyboardView}
-        behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
-        keyboardVerticalOffset={Platform.OS === 'ios' ? 0 : 20}
+        behavior={Platform.OS === "ios" ? "padding" : "height"}
+        keyboardVerticalOffset={Platform.OS === "ios" ? 0 : 20}
       >
         <ScrollView
           contentContainerStyle={[
             styles.scrollContent,
-            { paddingTop: insets.top + Spacing.xl }
+            { paddingTop: insets.top + Spacing.xl },
           ]}
           showsVerticalScrollIndicator={false}
           keyboardShouldPersistTaps="handled"
@@ -69,7 +72,7 @@ export function ForgotPasswordScreen({ onBack, onSubmit }: ForgotPasswordScreenP
           <View style={styles.content}>
             <View style={styles.logoContainer}>
               <Image
-                source={require('@/assets/images/frsm/FRSM_logo.png')}
+                source={require("@/assets/images/frsm/FRSM_logo.png")}
                 style={styles.logo}
                 resizeMode="contain"
               />
@@ -79,8 +82,8 @@ export function ForgotPasswordScreen({ onBack, onSubmit }: ForgotPasswordScreenP
               <Text style={styles.title}>Forgot Password?</Text>
               <Text style={styles.subtitle}>
                 {isSubmitted
-                  ? 'Check your email for reset instructions'
-                  : 'Enter your email to reset your password'}
+                  ? "Check your email for reset instructions"
+                  : "Enter your email to reset your password"}
               </Text>
             </View>
 
@@ -118,10 +121,7 @@ export function ForgotPasswordScreen({ onBack, onSubmit }: ForgotPasswordScreenP
                 </View>
               )}
 
-              <TouchableOpacity
-                onPress={handleBack}
-                style={styles.backButton}
-              >
+              <TouchableOpacity onPress={handleBack} style={styles.backButton}>
                 <BackArrowIcon />
                 <Text style={styles.backButtonText}>Back to Login</Text>
               </TouchableOpacity>
@@ -149,11 +149,11 @@ const styles = StyleSheet.create({
   content: {
     flex: 1,
     paddingHorizontal: Spacing.xxl,
-    justifyContent: 'center',
+    justifyContent: "center",
     paddingBottom: SCREEN_HEIGHT * 0.15,
   },
   logoContainer: {
-    alignItems: 'center',
+    alignItems: "center",
     marginBottom: Spacing.huge,
   },
   logo: {
@@ -161,31 +161,31 @@ const styles = StyleSheet.create({
     height: 180,
   },
   headerContainer: {
-    alignItems: 'center',
+    alignItems: "center",
     marginBottom: Spacing.huge,
   },
   title: {
     ...Typography.h2,
     color: Colors.text.primary,
     marginBottom: Spacing.sm,
-    fontWeight: '700',
+    fontWeight: "700",
   },
   subtitle: {
     ...Typography.body,
     color: Colors.text.secondary,
-    textAlign: 'center',
+    textAlign: "center",
     paddingHorizontal: Spacing.lg,
   },
   formContainer: {
-    width: '100%',
+    width: "100%",
   },
   submitButton: {
     marginTop: Spacing.xxxl,
   },
   backButton: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'center',
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "center",
     marginTop: Spacing.xxl,
     padding: Spacing.sm,
   },
@@ -195,7 +195,7 @@ const styles = StyleSheet.create({
     marginLeft: Spacing.sm,
   },
   successContainer: {
-    alignItems: 'center',
+    alignItems: "center",
     paddingVertical: Spacing.xxxl,
   },
   successIcon: {
@@ -203,36 +203,36 @@ const styles = StyleSheet.create({
     height: 64,
     borderRadius: 32,
     backgroundColor: Colors.secondary,
-    alignItems: 'center',
-    justifyContent: 'center',
+    alignItems: "center",
+    justifyContent: "center",
     marginBottom: Spacing.xl,
   },
   checkmark: {
     width: 28,
     height: 28,
-    alignItems: 'center',
-    justifyContent: 'center',
+    alignItems: "center",
+    justifyContent: "center",
   },
   checkmarkShort: {
-    position: 'absolute',
+    position: "absolute",
     width: 10,
     height: 3,
     backgroundColor: Colors.white,
     borderRadius: 1.5,
-    transform: [{ rotate: '45deg' }, { translateX: -6 }, { translateY: 4 }],
+    transform: [{ rotate: "45deg" }, { translateX: -6 }, { translateY: 4 }],
   },
   checkmarkLong: {
-    position: 'absolute',
+    position: "absolute",
     width: 18,
     height: 3,
     backgroundColor: Colors.white,
     borderRadius: 1.5,
-    transform: [{ rotate: '-45deg' }, { translateX: 2 }, { translateY: 0 }],
+    transform: [{ rotate: "-45deg" }, { translateX: 2 }, { translateY: 0 }],
   },
   successText: {
     ...Typography.body,
     color: Colors.text.secondary,
-    textAlign: 'center',
+    textAlign: "center",
     paddingHorizontal: Spacing.lg,
   },
 });

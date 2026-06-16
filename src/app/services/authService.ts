@@ -1,12 +1,11 @@
 import {
-  getAuth,
   sendPasswordResetEmail,
   signInWithEmailAndPassword,
+  signOut,
   User,
 } from "firebase/auth";
-import { app } from "./firebase";
 
-const auth = getAuth(app);
+import { auth } from "./firebase";
 
 class AuthService {
   static async login(email: string, password: string): Promise<User> {
@@ -21,7 +20,9 @@ class AuthService {
       throw this.handleError(error);
     }
   }
-
+  static async logout(): Promise<void> {
+    await signOut(auth);
+  }
   static async forgotPassword(email: string): Promise<boolean> {
     try {
       await sendPasswordResetEmail(auth, email);
@@ -39,8 +40,12 @@ class AuthService {
         return "Incorrect password.";
       case "auth/invalid-email":
         return "Invalid email address.";
+      case "auth/invalid-credential":
+        return "Invalid email or password.";
+      case "auth/too-many-requests":
+        return "Too many attempts. Please try again later.";
       default:
-        return error.message;
+        return error.message ?? "An unexpected error occurred.";
     }
   }
 }

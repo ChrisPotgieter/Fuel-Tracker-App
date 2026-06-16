@@ -1,22 +1,22 @@
-import React from 'react';
+import { Ionicons } from "@expo/vector-icons";
 import {
-  View,
-  Text,
-  StyleSheet,
-  TouchableOpacity,
+  Dimensions,
+  Image,
   Modal,
   Pressable,
-  Image,
-  Dimensions,
-} from 'react-native';
-import { Ionicons } from '@expo/vector-icons';
-import { useSafeAreaInsets } from 'react-native-safe-area-context';
+  StyleSheet,
+  Text,
+  TouchableOpacity,
+  View,
+} from "react-native";
+import { useSafeAreaInsets } from "react-native-safe-area-context";
 
-import { Colors } from '@/theme/colors';
-import { Spacing, BorderRadius } from '@/theme/spacing';
-import { Typography } from '@/theme/typography';
+import { userAuthStore } from "@/stores/userAuthStore";
+import { Colors } from "@/theme/colors";
+import { Spacing } from "@/theme/spacing";
+import { Typography } from "@/theme/typography";
 
-const { width: SCREEN_WIDTH } = Dimensions.get('window');
+const { width: SCREEN_WIDTH } = Dimensions.get("window");
 const DRAWER_WIDTH = SCREEN_WIDTH * 0.8;
 
 interface MenuItem {
@@ -45,30 +45,39 @@ export function DrawerMenu({
 
   const menuItems: MenuItem[] = [
     {
-      id: 'home',
-      label: 'Home',
-      icon: 'home-outline',
+      id: "home",
+      label: "Home",
+      icon: "home-outline",
       onPress: () => {
         onClose();
         onNavigateHome();
       },
     },
     {
-      id: 'new-dispense',
-      label: 'New Dispense',
-      icon: 'water-outline',
+      id: "new-dispense",
+      label: "New Dispense",
+      icon: "water-outline",
       onPress: () => {
         onClose();
         onNavigateNewDispense();
       },
     },
     {
-      id: 'new-purchase',
-      label: 'New Purchase',
-      icon: 'cart-outline',
+      id: "new-purchase",
+      label: "New Purchase",
+      icon: "cart-outline",
       onPress: () => {
         onClose();
         onNavigateNewPurchase();
+      },
+    },
+    {
+      id: "logout",
+      label: "Logout",
+      icon: "cart-outline",
+      onPress: async () => {
+        onClose();
+        await userAuthStore.getState().logout();
       },
     },
   ];
@@ -89,7 +98,7 @@ export function DrawerMenu({
           {/* Header */}
           <View style={styles.header}>
             <Image
-              source={require('@/assets/images/frsm/FRSM_logo.png')}
+              source={require("@/assets/images/frsm/FRSM_logo.png")}
               style={styles.logo}
               resizeMode="contain"
             />
@@ -128,8 +137,15 @@ export function DrawerMenu({
           </View>
 
           {/* Footer */}
-          <View style={[styles.footer, { paddingBottom: insets.bottom + Spacing.lg }]}>
-            <Text style={styles.footerText}>Fuel Rebate Solution Management</Text>
+          <View
+            style={[
+              styles.footer,
+              { paddingBottom: insets.bottom + Spacing.lg },
+            ]}
+          >
+            <Text style={styles.footerText}>
+              Fuel Rebate Solution Management
+            </Text>
             <Text style={styles.versionText}>Version 1.0.0</Text>
           </View>
         </View>
@@ -141,29 +157,29 @@ export function DrawerMenu({
 const styles = StyleSheet.create({
   overlay: {
     flex: 1,
-    flexDirection: 'row',
+    flexDirection: "row",
   },
   backdrop: {
     flex: 1,
-    backgroundColor: 'rgba(0, 0, 0, 0.5)',
+    backgroundColor: "rgba(0, 0, 0, 0.5)",
   },
   drawer: {
-    position: 'absolute',
+    position: "absolute",
     left: 0,
     top: 0,
     bottom: 0,
     width: DRAWER_WIDTH,
     backgroundColor: Colors.white,
-    shadowColor: '#000',
+    shadowColor: "#000",
     shadowOffset: { width: 2, height: 0 },
     shadowOpacity: 0.25,
     shadowRadius: 10,
     elevation: 10,
   },
   header: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "space-between",
     paddingHorizontal: Spacing.lg,
     paddingBottom: Spacing.lg,
   },
@@ -184,8 +200,8 @@ const styles = StyleSheet.create({
     paddingTop: Spacing.lg,
   },
   menuItem: {
-    flexDirection: 'row',
-    alignItems: 'center',
+    flexDirection: "row",
+    alignItems: "center",
     paddingVertical: Spacing.lg,
     paddingHorizontal: Spacing.lg,
   },
@@ -194,8 +210,8 @@ const styles = StyleSheet.create({
     height: 40,
     borderRadius: 20,
     backgroundColor: Colors.surface,
-    alignItems: 'center',
-    justifyContent: 'center',
+    alignItems: "center",
+    justifyContent: "center",
     marginRight: Spacing.md,
   },
   menuLabel: {
@@ -212,12 +228,12 @@ const styles = StyleSheet.create({
   footerText: {
     ...Typography.small,
     color: Colors.text.secondary,
-    textAlign: 'center',
+    textAlign: "center",
   },
   versionText: {
     ...Typography.caption,
     color: Colors.text.light,
-    textAlign: 'center',
+    textAlign: "center",
     marginTop: Spacing.xs,
   },
 });

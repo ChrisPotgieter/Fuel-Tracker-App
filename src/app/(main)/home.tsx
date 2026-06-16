@@ -1,8 +1,8 @@
-import { useState } from 'react';
-import { router } from 'expo-router';
+import { router } from "expo-router";
+import { useState } from "react";
 
-import { HomeScreen } from '@/screens/Home/HomeScreen';
-import { DrawerMenu } from '@/components/common/DrawerMenu';
+import { DrawerMenu } from "@/components/common/DrawerMenu";
+import { HomeScreen } from "@/screens/Home/HomeScreen";
 
 export default function Home() {
   const [isDrawerOpen, setIsDrawerOpen] = useState(false);
@@ -20,11 +20,11 @@ export default function Home() {
   };
 
   const handleNavigateNewDispense = () => {
-    router.push('/(main)/new-dispense');
+    router.push("/(main)/new-dispense");
   };
 
   const handleNavigateNewPurchase = () => {
-    router.push('/(main)/new-purchase');
+    router.push("/(main)/new-purchase");
   };
 
   return (

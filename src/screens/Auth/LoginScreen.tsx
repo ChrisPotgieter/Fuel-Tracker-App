@@ -1,6 +1,7 @@
 import { StatusBar } from "expo-status-bar";
 import { useState } from "react";
 import {
+  ActivityIndicator,
   Dimensions,
   Image,
   ImageBackground,
@@ -17,6 +18,7 @@ import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { Button } from "@/components/common/Button";
 import { ArrowIcon, LockIcon, UserIcon } from "@/components/common/Icons";
 import { Input } from "@/components/common/Input";
+import { userAuthStore } from "@/stores/userAuthStore";
 import { Colors } from "@/theme/colors";
 import { Spacing } from "@/theme/spacing";
 import { Typography } from "@/theme/typography";
@@ -26,6 +28,8 @@ const { height: SCREEN_HEIGHT, width: SCREEN_WIDTH } = Dimensions.get("window");
 interface LoginScreenProps {
   onForgotPassword?: () => void;
   onLogin?: (email: string, password: string) => void;
+  error?: string | null;
+  loading?: boolean;
 }
 
 interface FormErrors {
@@ -33,70 +37,64 @@ interface FormErrors {
   password: string;
 }
 
-export function LoginScreen({ onForgotPassword, onLogin }: LoginScreenProps) {
+export function LoginScreen({
+  onForgotPassword,
+  onLogin,
+  error,
+  loading,
+}: LoginScreenProps) {
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const [errors, setErrors] = useState<FormErrors>({ email: "", password: "" });
   const [touched, setTouched] = useState({ email: false, password: false });
   const insets = useSafeAreaInsets();
+  const companyId = userAuthStore((s) => s.companyId);
 
   const validateEmail = (value: string): string => {
-    if (!value.trim()) {
-      return "Email / Username is required";
-    }
+    if (!value.trim()) return "Email / Username is required";
     return "";
   };
 
   const validatePassword = (value: string): string => {
-    if (!value) {
-      return "Password is required";
-    }
-    if (value.length < 6) {
-      return "Password must be at least 6 characters";
-    }
+    if (!value) return "Password is required";
+    if (value.length < 6) return "Password must be at least 6 characters";
     return "";
   };
 
   const handleEmailChange = (value: string) => {
     setEmail(value);
     if (touched.email) {
-      setErrors(prev => ({ ...prev, email: validateEmail(value) }));
+      setErrors((prev) => ({ ...prev, email: validateEmail(value) }));
     }
   };
 
   const handlePasswordChange = (value: string) => {
     setPassword(value);
     if (touched.password) {
-      setErrors(prev => ({ ...prev, password: validatePassword(value) }));
+      setErrors((prev) => ({ ...prev, password: validatePassword(value) }));
     }
   };
 
   const handleEmailBlur = () => {
-    setTouched(prev => ({ ...prev, email: true }));
-    setErrors(prev => ({ ...prev, email: validateEmail(email) }));
+    setTouched((prev) => ({ ...prev, email: true }));
+    setErrors((prev) => ({ ...prev, email: validateEmail(email) }));
   };
 
   const handlePasswordBlur = () => {
-    setTouched(prev => ({ ...prev, password: true }));
-    setErrors(prev => ({ ...prev, password: validatePassword(password) }));
+    setTouched((prev) => ({ ...prev, password: true }));
+    setErrors((prev) => ({ ...prev, password: validatePassword(password) }));
   };
 
   const handleLogin = () => {
     const emailError = validateEmail(email);
     const passwordError = validatePassword(password);
-    
+
     setTouched({ email: true, password: true });
     setErrors({ email: emailError, password: passwordError });
 
     if (!emailError && !passwordError) {
-      console.log("Login pressed", { email, password });
       onLogin?.(email, password);
     }
-  };
-
-  const handleForgotPassword = () => {
-    console.log("Forgot password pressed");
-    onForgotPassword?.();
   };
 
   return (
@@ -159,17 +157,28 @@ export function LoginScreen({ onForgotPassword, onLogin }: LoginScreenProps) {
                 error={touched.password ? errors.password : undefined}
               />
 
+              {/* Firebase auth error (wrong credentials, etc.) */}
+              {error ? <Text style={styles.authError}>{error}</Text> : null}
+
               <Button
-                title="Login"
+                title={loading ? "" : "Login"}
                 onPress={handleLogin}
-                icon={<ArrowIcon />}
+                icon={
+                  loading ? (
+                    <ActivityIndicator color={Colors.white} size="small" />
+                  ) : (
+                    <ArrowIcon />
+                  )
+                }
                 iconPosition="left"
                 style={styles.loginButton}
+                disabled={loading}
               />
 
               <TouchableOpacity
-                onPress={handleForgotPassword}
+                onPress={onForgotPassword}
                 style={styles.forgotPasswordButton}
+                disabled={loading}
               >
                 <Text style={styles.forgotPasswordText}>Forgot Password?</Text>
               </TouchableOpacity>
@@ -227,6 +236,12 @@ const styles = StyleSheet.create({
   },
   passwordInput: {
     marginTop: Spacing.xl,
+  },
+  authError: {
+    ...Typography.caption,
+    color: Colors.error ?? "#DC2626",
+    marginTop: Spacing.md,
+    textAlign: "center",
   },
   loginButton: {
     marginTop: Spacing.xxxl,
