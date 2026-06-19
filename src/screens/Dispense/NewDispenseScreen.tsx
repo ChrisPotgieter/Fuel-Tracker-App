@@ -8,13 +8,15 @@ import {
   StyleSheet,
   Text,
   TextInput,
+  TouchableOpacity,
   View,
 } from "react-native";
 
 import { useLookupStore } from "@/app/services/lookupService";
-import { AppHeader } from "@/components/common/AppHeader";
-import { Button } from "@/components/common/Button";
 import { Dropdown } from "@/components/common/Dropdown";
+import { StepIndicator } from "@/components/common/StepIndicator";
+import { SuccessModal } from "@/components/common/SuccessModal";
+import { WizardHeader } from "@/components/common/WizardHeader";
 import {
   DISPATCH_OPTIONS,
   DISPENSED_FROM_OPTIONS,
@@ -41,9 +43,11 @@ interface FormState {
   purpose: FormField;
   date: FormField;
   vehicleType: FormField;
-  dispenseForm: FormField;
+  dispenseFrom: FormField;
   kmHrReading: FormField;
   storageUnit: FormField;
+  transferUnitFrom: FormField;
+  transferUnitTo: FormField;
   fuelType: FormField;
   dispatchTo: FormField;
   openingBalance: FormField;
@@ -53,6 +57,7 @@ interface FormState {
   reason1Area: FormField;
   reason2Description: FormField;
   reason3Produce: FormField;
+  notes: FormField;
 }
 
 const createInitialField = (value = ""): FormField => ({
@@ -68,9 +73,11 @@ const initialFormState: FormState = {
   purpose: createInitialField(),
   date: createInitialField(new Date().toISOString().split("T")[0]),
   vehicleType: createInitialField(),
-  dispenseForm: createInitialField(),
+  dispenseFrom: createInitialField(),
   kmHrReading: createInitialField(),
   storageUnit: createInitialField(),
+  transferUnitFrom: createInitialField(),
+  transferUnitTo: createInitialField(),
   fuelType: createInitialField(),
   dispatchTo: createInitialField(),
   openingBalance: createInitialField(),
@@ -80,6 +87,7 @@ const initialFormState: FormState = {
   reason1Area: createInitialField(),
   reason2Description: createInitialField(),
   reason3Produce: createInitialField(),
+  notes: createInitialField(),
 };
 
 interface NewDispenseScreenProps {
@@ -87,100 +95,112 @@ interface NewDispenseScreenProps {
   onSuccess?: (data: DispenseData) => void;
 }
 
+const STEP_TITLES = [
+  "Fuel Source",
+  "Vehicle Details",
+  "Work Information",
+  "Dispense Details",
+];
+
 export function NewDispenseScreen({
   onBack,
   onSuccess,
 }: NewDispenseScreenProps) {
   const [form, setForm] = useState<FormState>(initialFormState);
+  const [currentStep, setCurrentStep] = useState(1);
   const [isSubmitting, setIsSubmitting] = useState(false);
+  const [showSuccessModal, setShowSuccessModal] = useState(false);
+  const [savedData, setSavedData] = useState<DispenseData | null>(null);
 
-  //Lookups for dropdowns
   const vehicles = useLookupStore((s) => s.vehicles);
-  console.log(useLookupStore((s) => s.vehicles));
   const drivers = useLookupStore((s) => s.drivers);
   const storageUnits = useLookupStore((s) => s.storageUnits);
-
+  const transferUnits = useLookupStore((s) => s.transferUnits);
   const areas = useLookupStore((s) => s.areas);
   const workDescriptions = useLookupStore((s) => s.workDescriptions);
   const productTypes = useLookupStore((s) => s.productTypes);
 
+  const isDispenseFromStorage = form.dispenseFrom.value === "storage_unit";
+  const isDispenseFromTransfer = form.dispenseFrom.value === "transfer_unit";
+  const isDispatchToTransferUnit = form.dispatchTo.value === "transfer_unit";
+  const isDispatchToUsageVehicle = form.dispatchTo.value === "usage_vehicle";
+  const showVehicleFields = isDispenseFromStorage && isDispatchToUsageVehicle;
+  const showTransferUnitTo = isDispenseFromStorage && isDispatchToTransferUnit;
+
   const updateField = (fieldName: keyof FormState, value: string) => {
-    setForm((prev) => ({
-      ...prev,
-      [fieldName]: {
-        ...prev[fieldName],
-        value,
-        touched: true,
-        error: "",
-      },
-    }));
+    setForm((prev) => {
+      const newForm = {
+        ...prev,
+        [fieldName]: {
+          ...prev[fieldName],
+          value,
+          touched: true,
+          error: "",
+        },
+      };
+
+      if (fieldName === "dispenseFrom") {
+        newForm.storageUnit = createInitialField();
+        newForm.transferUnitFrom = createInitialField();
+        newForm.transferUnitTo = createInitialField();
+        newForm.kmHrReading = createInitialField();
+        newForm.vehicleReg = createInitialField();
+        newForm.driver = createInitialField();
+      }
+
+      if (fieldName === "dispatchTo") {
+        newForm.kmHrReading = createInitialField();
+        newForm.vehicleReg = createInitialField();
+        newForm.driver = createInitialField();
+        newForm.transferUnitTo = createInitialField();
+      }
+
+      return newForm;
+    });
   };
 
   const validateField = (fieldName: keyof FormState, value: string): string => {
     switch (fieldName) {
-      case "companyName":
-        return Validators.required(value, "Company Name").error || "";
-
-      case "vatNumber":
-        if (!value) return "";
-        return Validators.isValidVAT(value).error || "";
-
-      case "orderNumber":
-        return Validators.required(value, "Order Number").error || "";
-
-      case "purpose":
-        return Validators.required(value, "Purpose").error || "";
-
+      case "dispenseFrom":
+        return Validators.required(value, "Dispense From").error || "";
+      case "storageUnit":
+        if (!isDispenseFromStorage) return "";
+        return Validators.required(value, "Storage Unit").error || "";
+      case "transferUnitFrom":
+        if (!isDispenseFromTransfer) return "";
+        return Validators.required(value, "Transfer Unit From").error || "";
+      case "transferUnitTo":
+        if (!isDispenseFromTransfer && !showTransferUnitTo) return "";
+        return Validators.required(value, "Transfer Unit To").error || "";
+      case "fuelType":
+        return Validators.required(value, "Fuel Type").error || "";
+      case "dispatchTo":
+        return Validators.required(value, "Dispatch To").error || "";
+      case "vehicleReg":
+        if (!showVehicleFields) return "";
+        return Validators.required(value, "Vehicle").error || "";
+      case "kmHrReading":
+        if (!showVehicleFields) return "";
+        if (!Validators.required(value, "KM/HR Reading").isValid)
+          return "KM/HR Reading is required";
+        return Validators.isPositiveNumber(value, "KM/HR Reading").error || "";
+      case "driver":
+        if (!showVehicleFields) return "";
+        return Validators.required(value, "Driver").error || "";
+      case "reason1Area":
+        return Validators.required(value, "Farm Area").error || "";
+      case "reason2Description":
+        return Validators.required(value, "Work Description").error || "";
+      case "reason3Produce":
+        return Validators.required(value, "Crop").error || "";
+      case "dispense":
+        if (!Validators.required(value, "Liters").isValid)
+          return "Liters is required";
+        return Validators.isPositiveNumber(value, "Liters").error || "";
       case "date":
         if (!Validators.required(value, "Date").isValid)
           return "Date is required";
         return Validators.isValidDate(value, "Date").error || "";
-
-      case "vehicleType":
-        return Validators.required(value, "Vehicle Type").error || "";
-
-      case "dispenseForm":
-        return Validators.required(value, "Dispense Form").error || "";
-
-      case "kmHrReading":
-        if (!Validators.required(value, "KM/HR Reading").isValid)
-          return "KM/HR Reading is required";
-        return Validators.isPositiveNumber(value, "KM/HR Reading").error || "";
-
-      case "storageUnit":
-        return Validators.required(value, "Storage Unit").error || "";
-
-      case "fuelType":
-        return Validators.required(value, "Fuel Type").error || "";
-
-      case "dispatchTo":
-        return Validators.required(value, "Dispatch To").error || "";
-
-      case "openingBalance":
-        if (!Validators.required(value, "Opening Balance").isValid)
-          return "Opening Balance is required";
-        return Validators.isNumber(value, "Opening Balance").error || "";
-
-      case "vehicleReg":
-        return Validators.required(value, "Vehicle Reg").error || "";
-
-      case "driver":
-        return Validators.required(value, "Driver").error || "";
-
-      case "dispense":
-        if (!Validators.required(value, "Dispense").isValid)
-          return "Dispense amount is required";
-        return Validators.isPositiveNumber(value, "Dispense").error || "";
-
-      case "reason1Area":
-        return Validators.required(value, "Reason 1 Area").error || "";
-
-      case "reason2Description":
-        return Validators.required(value, "Reason 2 Description").error || "";
-
-      case "reason3Produce":
-        return Validators.required(value, "Reason 3 Produce").error || "";
-
       default:
         return "";
     }
@@ -198,11 +218,35 @@ export function NewDispenseScreen({
     }));
   };
 
-  const validateAllFields = (): boolean => {
+  const validateCurrentStep = (): boolean => {
+    let fieldsToValidate: (keyof FormState)[] = [];
+
+    switch (currentStep) {
+      case 1:
+        fieldsToValidate = ["dispenseFrom", "fuelType", "dispatchTo"];
+        if (isDispenseFromStorage) fieldsToValidate.push("storageUnit");
+        if (isDispenseFromTransfer) {
+          fieldsToValidate.push("transferUnitFrom", "transferUnitTo");
+        }
+        if (showTransferUnitTo) fieldsToValidate.push("transferUnitTo");
+        break;
+      case 2:
+        if (showVehicleFields) {
+          fieldsToValidate = ["vehicleReg", "kmHrReading", "driver"];
+        }
+        break;
+      case 3:
+        fieldsToValidate = ["reason1Area", "reason2Description", "reason3Produce"];
+        break;
+      case 4:
+        fieldsToValidate = ["dispense", "date"];
+        break;
+    }
+
     let isValid = true;
     const newForm = { ...form };
 
-    (Object.keys(form) as (keyof FormState)[]).forEach((fieldName) => {
+    fieldsToValidate.forEach((fieldName) => {
       const error = validateField(fieldName, form[fieldName].value);
       newForm[fieldName] = {
         ...newForm[fieldName],
@@ -216,18 +260,24 @@ export function NewDispenseScreen({
     return isValid;
   };
 
-  const calculateClosingBalance = (): number => {
-    const opening = parseFloat(form.openingBalance.value) || 0;
-    const dispense = parseFloat(form.dispense.value) || 0;
-    return opening - dispense;
+  const handleNext = () => {
+    if (validateCurrentStep()) {
+      if (currentStep < 4) {
+        setCurrentStep(currentStep + 1);
+      }
+    }
+  };
+
+  const handleBack = () => {
+    if (currentStep > 1) {
+      setCurrentStep(currentStep - 1);
+    } else {
+      onBack?.();
+    }
   };
 
   const handleSubmit = async () => {
-    if (!validateAllFields()) {
-      Alert.alert(
-        "Validation Error",
-        "Please fix the errors in the form before submitting.",
-      );
+    if (!validateCurrentStep()) {
       return;
     }
 
@@ -241,14 +291,16 @@ export function NewDispenseScreen({
         purpose: form.purpose.value,
         date: form.date.value,
         vehicleType: form.vehicleType.value,
-        dispenseForm: form.dispenseForm.value,
-        kmHrReading: parseFloat(form.kmHrReading.value),
-        storageUnit: form.storageUnit.value,
+        dispenseFrom: form.dispenseFrom.value,
+        kmHrReading: showVehicleFields ? parseFloat(form.kmHrReading.value) : undefined,
+        storageUnit: isDispenseFromStorage ? form.storageUnit.value : undefined,
+        transferUnitFrom: isDispenseFromTransfer ? form.transferUnitFrom.value : undefined,
+        transferUnitTo: (isDispenseFromTransfer || showTransferUnitTo) ? form.transferUnitTo.value : undefined,
         fuelType: form.fuelType.value,
         dispatchTo: form.dispatchTo.value,
-        openingBalance: parseFloat(form.openingBalance.value),
-        vehicleReg: form.vehicleReg.value,
-        driver: form.driver.value,
+        openingBalance: parseFloat(form.openingBalance.value) || 0,
+        vehicleReg: showVehicleFields ? form.vehicleReg.value : undefined,
+        driver: showVehicleFields ? form.driver.value : undefined,
         dispense: parseFloat(form.dispense.value),
         reason1Area: form.reason1Area.value,
         reason2Description: form.reason2Description.value,
@@ -256,33 +308,299 @@ export function NewDispenseScreen({
       });
 
       if (result.success && result.data) {
-        Alert.alert("Success", "Dispense has been saved successfully.", [
-          {
-            text: "OK",
-            onPress: () => {
-              setForm(initialFormState);
-              onSuccess?.(result.data!);
-            },
-          },
-        ]);
+        setSavedData(result.data);
+        setShowSuccessModal(true);
       } else {
-        Alert.alert(
-          "Error",
-          result.error || "Failed to save dispense. Please try again.",
-        );
+        Alert.alert("Error", result.error || "Failed to save dispense.");
       }
     } catch (error) {
-      Alert.alert("Error", "An unexpected error occurred. Please try again.");
+      Alert.alert("Error", "An unexpected error occurred.");
     } finally {
       setIsSubmitting(false);
     }
   };
 
-  const closingBalance = calculateClosingBalance();
+  const handleSuccessModalDone = () => {
+    setShowSuccessModal(false);
+    setForm(initialFormState);
+    setCurrentStep(1);
+    if (savedData) {
+      onSuccess?.(savedData);
+    }
+    setSavedData(null);
+  };
+
+  const renderStep1 = () => (
+    <View style={styles.stepContent}>
+      <Dropdown
+        label="Dispense From"
+        value={form.dispenseFrom.value}
+        options={DISPENSED_FROM_OPTIONS}
+        onSelect={(value) => {
+          updateField("dispenseFrom", value);
+          handleBlur("dispenseFrom");
+        }}
+        error={form.dispenseFrom.touched ? form.dispenseFrom.error : ""}
+        icon="layers-outline"
+      />
+
+      {isDispenseFromStorage && (
+        <>
+          <Dropdown
+            label="Storage Unit"
+            value={form.storageUnit.value}
+            options={storageUnits.map((unit) => ({
+              label: unit.name,
+              value: unit.id,
+            }))}
+            onSelect={(value) => {
+              updateField("storageUnit", value);
+              handleBlur("storageUnit");
+            }}
+            error={form.storageUnit.touched ? form.storageUnit.error : ""}
+            icon="cube-outline"
+          />
+        </>
+      )}
+
+      {isDispenseFromTransfer && (
+        <>
+          <Dropdown
+            label="Transfer Unit From"
+            value={form.transferUnitFrom.value}
+            options={transferUnits.map((unit) => ({
+              label: unit.name,
+              value: unit.id,
+            }))}
+            onSelect={(value) => {
+              updateField("transferUnitFrom", value);
+              handleBlur("transferUnitFrom");
+            }}
+            error={form.transferUnitFrom.touched ? form.transferUnitFrom.error : ""}
+            icon="swap-horizontal-outline"
+          />
+
+          <Dropdown
+            label="Transfer Unit To"
+            value={form.transferUnitTo.value}
+            options={transferUnits.map((unit) => ({
+              label: unit.name,
+              value: unit.id,
+            }))}
+            onSelect={(value) => {
+              updateField("transferUnitTo", value);
+              handleBlur("transferUnitTo");
+            }}
+            error={form.transferUnitTo.touched ? form.transferUnitTo.error : ""}
+            icon="swap-horizontal-outline"
+          />
+        </>
+      )}
+
+      <Dropdown
+        label="Fuel Type"
+        value={form.fuelType.value}
+        options={FUEL_OPTIONS}
+        onSelect={(value) => {
+          updateField("fuelType", value);
+          handleBlur("fuelType");
+        }}
+        error={form.fuelType.touched ? form.fuelType.error : ""}
+        icon="flame-outline"
+      />
+
+      <Dropdown
+        label="Dispatch To"
+        value={form.dispatchTo.value}
+        options={DISPATCH_OPTIONS}
+        onSelect={(value) => {
+          updateField("dispatchTo", value);
+          handleBlur("dispatchTo");
+        }}
+        error={form.dispatchTo.touched ? form.dispatchTo.error : ""}
+        icon="location-outline"
+      />
+
+      {showTransferUnitTo && (
+        <Dropdown
+          label="Transfer Unit"
+          value={form.transferUnitTo.value}
+          options={transferUnits.map((unit) => ({
+            label: unit.name,
+            value: unit.id,
+          }))}
+          onSelect={(value) => {
+            updateField("transferUnitTo", value);
+            handleBlur("transferUnitTo");
+          }}
+          error={form.transferUnitTo.touched ? form.transferUnitTo.error : ""}
+          icon="swap-horizontal-outline"
+        />
+      )}
+    </View>
+  );
+
+  const renderStep2 = () => (
+    <View style={styles.stepContent}>
+      {showVehicleFields ? (
+        <>
+          <Dropdown
+            label="Choose Vehicle"
+            value={form.vehicleReg.value}
+            options={vehicles.map((vehicle) => ({
+              label: vehicle.name,
+              value: vehicle.id,
+            }))}
+            onSelect={(value) => {
+              updateField("vehicleReg", value);
+              handleBlur("vehicleReg");
+            }}
+            error={form.vehicleReg.touched ? form.vehicleReg.error : ""}
+            icon="car-outline"
+          />
+
+          <FormInput
+            label="Current KM / Hours"
+            value={form.kmHrReading.value}
+            onChangeText={(text) => updateField("kmHrReading", text)}
+            onBlur={() => handleBlur("kmHrReading")}
+            error={form.kmHrReading.touched ? form.kmHrReading.error : ""}
+            placeholder="Enter KM / Hours"
+            icon="speedometer-outline"
+            keyboardType="numeric"
+          />
+
+          <Dropdown
+            label="Choose User / Driver"
+            value={form.driver.value}
+            options={drivers.map((driver) => ({
+              label: driver.name,
+              value: driver.id,
+            }))}
+            onSelect={(value) => {
+              updateField("driver", value);
+              handleBlur("driver");
+            }}
+            error={form.driver.touched ? form.driver.error : ""}
+            icon="person-outline"
+          />
+        </>
+      ) : (
+        <View style={styles.infoCard}>
+          <Ionicons name="information-circle-outline" size={24} color={Colors.primary} />
+          <Text style={styles.infoText}>
+            Vehicle details are not required for this dispense type.
+          </Text>
+        </View>
+      )}
+    </View>
+  );
+
+  const renderStep3 = () => (
+    <View style={styles.stepContent}>
+      <Dropdown
+        label="Farm Area"
+        value={form.reason1Area.value}
+        options={areas.map((area) => ({
+          label: area.name,
+          value: area.id,
+        }))}
+        onSelect={(value) => {
+          updateField("reason1Area", value);
+          handleBlur("reason1Area");
+        }}
+        error={form.reason1Area.touched ? form.reason1Area.error : ""}
+        icon="map-outline"
+      />
+
+      <Dropdown
+        label="Work Description"
+        value={form.reason2Description.value}
+        options={workDescriptions.map((work) => ({
+          label: work.name,
+          value: work.id,
+        }))}
+        onSelect={(value) => {
+          updateField("reason2Description", value);
+          handleBlur("reason2Description");
+        }}
+        error={form.reason2Description.touched ? form.reason2Description.error : ""}
+        icon="document-text-outline"
+      />
+
+      <Dropdown
+        label="Crop"
+        value={form.reason3Produce.value}
+        options={productTypes.map((product) => ({
+          label: product.name,
+          value: product.id,
+        }))}
+        onSelect={(value) => {
+          updateField("reason3Produce", value);
+          handleBlur("reason3Produce");
+        }}
+        error={form.reason3Produce.touched ? form.reason3Produce.error : ""}
+        icon="leaf-outline"
+      />
+    </View>
+  );
+
+  const renderStep4 = () => (
+    <View style={styles.stepContent}>
+      <FormInput
+        label="Liters Dispensed"
+        value={form.dispense.value}
+        onChangeText={(text) => updateField("dispense", text)}
+        onBlur={() => handleBlur("dispense")}
+        error={form.dispense.touched ? form.dispense.error : ""}
+        placeholder="Enter Liters"
+        icon="water-outline"
+        keyboardType="numeric"
+      />
+
+      <FormInput
+        label="Date & Time"
+        value={form.date.value}
+        onChangeText={(text) => updateField("date", text)}
+        onBlur={() => handleBlur("date")}
+        error={form.date.touched ? form.date.error : ""}
+        placeholder="YYYY-MM-DD"
+        icon="calendar-outline"
+      />
+
+      <FormInput
+        label="Notes"
+        value={form.notes.value}
+        onChangeText={(text) => updateField("notes", text)}
+        onBlur={() => {}}
+        error=""
+        placeholder="Enter any notes (optional)"
+        icon="create-outline"
+        optional
+        multiline
+      />
+    </View>
+  );
+
+  const renderCurrentStep = () => {
+    switch (currentStep) {
+      case 1:
+        return renderStep1();
+      case 2:
+        return renderStep2();
+      case 3:
+        return renderStep3();
+      case 4:
+        return renderStep4();
+      default:
+        return null;
+    }
+  };
 
   return (
     <View style={styles.container}>
-      <AppHeader title="New Dispense" showBackButton onBackPress={onBack} />
+      <WizardHeader title={STEP_TITLES[currentStep - 1]} onBack={handleBack} />
+      <StepIndicator currentStep={currentStep} totalSteps={4} />
 
       <KeyboardAvoidingView
         style={styles.keyboardView}
@@ -294,281 +612,41 @@ export function NewDispenseScreen({
           showsVerticalScrollIndicator={false}
           keyboardShouldPersistTaps="handled"
         >
-          {/* Company Details Section */}
-          <View style={styles.formCard}>
-            <Text style={styles.sectionTitle}>Company Details</Text>
-
-            <FormInput
-              label="Company Name"
-              value={form.companyName.value}
-              onChangeText={(text) => updateField("companyName", text)}
-              onBlur={() => handleBlur("companyName")}
-              error={form.companyName.touched ? form.companyName.error : ""}
-              placeholder="Enter company name"
-              icon="business-outline"
-            />
-
-            <FormInput
-              label="VAT Number"
-              value={form.vatNumber.value}
-              onChangeText={(text) => updateField("vatNumber", text)}
-              onBlur={() => handleBlur("vatNumber")}
-              error={form.vatNumber.touched ? form.vatNumber.error : ""}
-              placeholder="Enter VAT number"
-              icon="document-text-outline"
-              keyboardType="numeric"
-              optional
-            />
-
-            <FormInput
-              label="Order Number"
-              value={form.orderNumber.value}
-              onChangeText={(text) => updateField("orderNumber", text)}
-              onBlur={() => handleBlur("orderNumber")}
-              error={form.orderNumber.touched ? form.orderNumber.error : ""}
-              placeholder="Enter order number"
-              icon="receipt-outline"
-            />
-
-            <Dropdown
-              label="Purpose"
-              value={form.purpose.value}
-              options={PURPOSE_OPTIONS}
-              onSelect={(value) => {
-                updateField("purpose", value);
-                handleBlur("purpose");
-              }}
-              error={form.purpose.touched ? form.purpose.error : ""}
-              icon="flag-outline"
-            />
-
-            <FormInput
-              label="Date"
-              value={form.date.value}
-              onChangeText={(text) => updateField("date", text)}
-              onBlur={() => handleBlur("date")}
-              error={form.date.touched ? form.date.error : ""}
-              placeholder="YYYY-MM-DD"
-              icon="calendar-outline"
-            />
-          </View>
-
-          {/* Vehicle Details Section */}
-          <View style={styles.formCard}>
-            <Text style={styles.sectionTitle}>Vehicle Details</Text>
-
-            <FormInput
-              label="Vehicle Type"
-              value={form.vehicleType.value}
-              onChangeText={(text) => updateField("vehicleType", text)}
-              onBlur={() => handleBlur("vehicleType")}
-              error={form.vehicleType.touched ? form.vehicleType.error : ""}
-              placeholder="e.g. Truck, Tractor, Bakkie"
-              icon="car-outline"
-            />
-
-            <Dropdown
-              label="Dispense Form"
-              value={form.dispenseForm.value}
-              options={DISPENSED_FROM_OPTIONS}
-              onSelect={(value) => {
-                updateField("dispenseForm", value);
-                handleBlur("dispenseForm");
-              }}
-              error={form.dispenseForm.touched ? form.dispenseForm.error : ""}
-              icon="document-outline"
-            />
-
-            <FormInput
-              label="KM/HR Reading"
-              value={form.kmHrReading.value}
-              onChangeText={(text) => updateField("kmHrReading", text)}
-              onBlur={() => handleBlur("kmHrReading")}
-              error={form.kmHrReading.touched ? form.kmHrReading.error : ""}
-              placeholder="Enter current reading"
-              icon="speedometer-outline"
-              keyboardType="numeric"
-            />
-
-            <Dropdown
-              label="Vehicle Reg"
-              value={form.vehicleReg.value}
-              options={vehicles.map((vehicle) => ({
-                label: vehicle.name,
-                value: vehicle.id,
-              }))}
-              onSelect={(value) => {
-                updateField("vehicleReg", value);
-                handleBlur("vehicleReg");
-              }}
-              error={form.vehicleReg.touched ? form.vehicleReg.error : ""}
-              icon="car-sport-outline"
-            />
-
-            <Dropdown
-              label="Driver"
-              value={form.driver.value}
-              options={drivers.map((driver) => ({
-                label: driver.name,
-                value: driver.id,
-              }))}
-              onSelect={(value) => {
-                updateField("driver", value);
-                handleBlur("driver");
-              }}
-              error={form.driver.touched ? form.driver.error : ""}
-              icon="person-outline"
-            />
-          </View>
-
-          {/* Fuel Details Section */}
-          <View style={styles.formCard}>
-            <Text style={styles.sectionTitle}>Fuel Details</Text>
-
-            <Dropdown
-              label="Storage Unit"
-              value={form.storageUnit.value}
-              options={storageUnits.map((unit) => ({
-                label: unit.name,
-                value: unit.id,
-              }))}
-              onSelect={(value) => {
-                updateField("storageUnit", value);
-                handleBlur("storageUnit");
-              }}
-              error={form.storageUnit.touched ? form.storageUnit.error : ""}
-              icon="cube-outline"
-            />
-
-            <Dropdown
-              label="Fuel Type"
-              value={form.fuelType.value}
-              options={FUEL_OPTIONS}
-              onSelect={(value) => {
-                updateField("fuelType", value);
-                handleBlur("fuelType");
-              }}
-              error={form.fuelType.touched ? form.fuelType.error : ""}
-              icon="flame-outline"
-            />
-
-            <Dropdown
-              label="Dispatch To"
-              value={form.dispatchTo.value}
-              options={DISPATCH_OPTIONS}
-              onSelect={(value) => {
-                updateField("dispatchTo", value);
-                handleBlur("dispatchTo");
-              }}
-              error={form.dispatchTo.touched ? form.dispatchTo.error : ""}
-              icon="location-outline"
-            />
-
-            <FormInput
-              label="Opening Balance (L)"
-              value={form.openingBalance.value}
-              onChangeText={(text) => updateField("openingBalance", text)}
-              onBlur={() => handleBlur("openingBalance")}
-              error={
-                form.openingBalance.touched ? form.openingBalance.error : ""
-              }
-              placeholder="Enter opening balance"
-              icon="water-outline"
-              keyboardType="numeric"
-            />
-
-            <FormInput
-              label="Dispense (L)"
-              value={form.dispense.value}
-              onChangeText={(text) => updateField("dispense", text)}
-              onBlur={() => handleBlur("dispense")}
-              error={form.dispense.touched ? form.dispense.error : ""}
-              placeholder="Enter litres to dispense"
-              icon="arrow-down-circle-outline"
-              keyboardType="numeric"
-            />
-          </View>
-
-          {/* Reason Section */}
-          <View style={styles.formCard}>
-            <Text style={styles.sectionTitle}>Reason Details</Text>
-
-            <Dropdown
-              label="Reason 1 - Area"
-              value={form.reason1Area.value}
-              options={areas.map((area) => ({
-                label: area.name,
-                value: area.id,
-              }))}
-              onSelect={(value) => {
-                updateField("reason1Area", value);
-                handleBlur("reason1Area");
-              }}
-              error={form.reason1Area.touched ? form.reason1Area.error : ""}
-              icon="map-outline"
-            />
-
-            <Dropdown
-              label="Reason 2 - Description"
-              value={form.reason2Description.value}
-              options={workDescriptions.map((work) => ({
-                label: work.name,
-                value: work.id,
-              }))}
-              onSelect={(value) => {
-                updateField("reason2Description", value);
-                handleBlur("reason2Description");
-              }}
-              error={
-                form.reason2Description.touched
-                  ? form.reason2Description.error
-                  : ""
-              }
-              icon="list-outline"
-            />
-
-            <Dropdown
-              label="Reason 3 - Produce"
-              value={form.reason3Produce.value}
-              options={productTypes.map((product) => ({
-                label: product.name,
-                value: product.id,
-              }))}
-              onSelect={(value) => {
-                updateField("reason3Produce", value);
-                handleBlur("reason3Produce");
-              }}
-              error={
-                form.reason3Produce.touched ? form.reason3Produce.error : ""
-              }
-              icon="leaf-outline"
-            />
-          </View>
-
-          {/* Closing Balance Card */}
-          <View style={styles.totalCard}>
-            <Text style={styles.totalLabel}>Closing Balance</Text>
-            <Text style={styles.totalAmount}>
-              {closingBalance.toLocaleString("en-ZA", {
-                minimumFractionDigits: 0,
-                maximumFractionDigits: 0,
-              })}{" "}
-              L
-            </Text>
-          </View>
-
-          {/* Submit Button */}
-          <Button
-            title={isSubmitting ? "Submitting..." : "Submit Dispense"}
-            onPress={handleSubmit}
-            disabled={isSubmitting}
-            loading={isSubmitting}
-            style={styles.submitButton}
-          />
-
-          <View style={styles.bottomSpacer} />
+          {renderCurrentStep()}
         </ScrollView>
+
+        <View style={styles.buttonContainer}>
+          {currentStep < 4 ? (
+            <TouchableOpacity style={styles.nextButton} onPress={handleNext}>
+              <Text style={styles.nextButtonText}>Next</Text>
+              <View style={styles.buttonIconRight}>
+                <Ionicons name="arrow-forward" size={22} color={Colors.white} />
+              </View>
+            </TouchableOpacity>
+          ) : (
+            <TouchableOpacity
+              style={[styles.submitButton, isSubmitting && styles.buttonDisabled]}
+              onPress={handleSubmit}
+              disabled={isSubmitting}
+            >
+              <Text style={styles.submitButtonText}>
+                {isSubmitting ? "Submitting..." : "Submit Transaction"}
+              </Text>
+              <View style={styles.buttonIconRight}>
+                <Ionicons name="send" size={22} color={Colors.white} />
+              </View>
+            </TouchableOpacity>
+          )}
+        </View>
       </KeyboardAvoidingView>
+
+      <SuccessModal
+        visible={showSuccessModal}
+        title="Transaction submitted successfully!"
+        message="Your fuel transaction has been recorded."
+        buttonText="Done"
+        onDone={handleSuccessModalDone}
+      />
     </View>
   );
 }
@@ -583,6 +661,7 @@ interface FormInputProps {
   icon?: keyof typeof Ionicons.glyphMap;
   keyboardType?: "default" | "numeric" | "email-address" | "decimal-pad";
   optional?: boolean;
+  multiline?: boolean;
 }
 
 function FormInput({
@@ -595,6 +674,7 @@ function FormInput({
   icon,
   keyboardType = "default",
   optional = false,
+  multiline = false,
 }: FormInputProps) {
   const [isFocused, setIsFocused] = useState(false);
 
@@ -609,6 +689,7 @@ function FormInput({
           inputStyles.inputContainer,
           isFocused && inputStyles.inputContainerFocused,
           error && inputStyles.inputContainerError,
+          multiline && inputStyles.inputContainerMultiline,
         ]}
       >
         {icon && (
@@ -626,7 +707,7 @@ function FormInput({
           />
         )}
         <TextInput
-          style={inputStyles.textInput}
+          style={[inputStyles.textInput, multiline && inputStyles.textInputMultiline]}
           value={value}
           onChangeText={onChangeText}
           onFocus={() => setIsFocused(true)}
@@ -638,6 +719,9 @@ function FormInput({
           placeholderTextColor={Colors.text.light}
           keyboardType={keyboardType}
           autoCapitalize="none"
+          multiline={multiline}
+          numberOfLines={multiline ? 3 : 1}
+          textAlignVertical={multiline ? "top" : "center"}
         />
       </View>
       {error ? (
@@ -685,6 +769,11 @@ const inputStyles = StyleSheet.create({
   inputContainerError: {
     borderColor: Colors.status.error,
   },
+  inputContainerMultiline: {
+    alignItems: "flex-start",
+    minHeight: 100,
+    paddingVertical: Spacing.sm,
+  },
   icon: {
     marginRight: Spacing.sm,
   },
@@ -695,6 +784,9 @@ const inputStyles = StyleSheet.create({
     paddingVertical: Spacing.md,
     outlineStyle: "none",
   } as any,
+  textInputMultiline: {
+    paddingTop: Spacing.xs,
+  },
   errorContainer: {
     flexDirection: "row",
     alignItems: "center",
@@ -721,44 +813,77 @@ const styles = StyleSheet.create({
   },
   scrollContent: {
     padding: Spacing.lg,
+    paddingBottom: Spacing.huge,
   },
-  formCard: {
+  stepContent: {
     backgroundColor: Colors.white,
     borderRadius: BorderRadius.xl,
     padding: Spacing.lg,
-    marginBottom: Spacing.lg,
     shadowColor: "#000",
     shadowOffset: { width: 0, height: 2 },
     shadowOpacity: 0.05,
     shadowRadius: 8,
     elevation: 2,
   },
-  sectionTitle: {
-    ...Typography.h3,
-    color: Colors.text.primary,
-    marginBottom: Spacing.xl,
-  },
-  totalCard: {
-    backgroundColor: Colors.primary,
-    borderRadius: BorderRadius.xl,
-    padding: Spacing.lg,
+  infoCard: {
+    flexDirection: "row",
     alignItems: "center",
+    backgroundColor: Colors.background.subtle,
+    borderRadius: BorderRadius.lg,
+    padding: Spacing.lg,
   },
-  totalLabel: {
+  infoText: {
     ...Typography.body,
-    color: Colors.white,
-    opacity: 0.8,
+    color: Colors.text.secondary,
+    marginLeft: Spacing.md,
+    flex: 1,
   },
-  totalAmount: {
-    ...Typography.h1,
+  buttonContainer: {
+    padding: Spacing.lg,
+    paddingBottom: Spacing.xl,
+    backgroundColor: Colors.white,
+    borderTopWidth: 1,
+    borderTopColor: Colors.border.light,
+  },
+  nextButton: {
+    backgroundColor: Colors.primary,
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "center",
+    paddingVertical: Spacing.xl,
+    paddingHorizontal: Spacing.xl,
+    borderRadius: BorderRadius.lg,
+    minHeight: 58,
+    position: "relative",
+  },
+  nextButtonText: {
+    ...Typography.button,
     color: Colors.white,
-    fontWeight: "700",
-    marginTop: Spacing.xs,
+    fontSize: 18,
+    fontWeight: "600",
   },
   submitButton: {
-    marginTop: Spacing.xl,
+    backgroundColor: Colors.secondary,
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "center",
+    paddingVertical: Spacing.xl,
+    paddingHorizontal: Spacing.xl,
+    borderRadius: BorderRadius.lg,
+    minHeight: 58,
+    position: "relative",
   },
-  bottomSpacer: {
-    height: Spacing.huge,
+  submitButtonText: {
+    ...Typography.button,
+    color: Colors.white,
+    fontSize: 18,
+    fontWeight: "600",
+  },
+  buttonIconRight: {
+    position: "absolute",
+    right: Spacing.xl,
+  },
+  buttonDisabled: {
+    opacity: 0.6,
   },
 });

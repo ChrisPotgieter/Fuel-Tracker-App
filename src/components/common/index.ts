@@ -5,4 +5,7 @@ export { AppHeader } from './AppHeader';
 export { DrawerMenu } from './DrawerMenu';
 export { Dropdown } from './Dropdown';
 export type { DropdownOption } from './Dropdown';
+export { StepIndicator } from './StepIndicator';
+export { WizardHeader } from './WizardHeader';
+export { SuccessModal } from './SuccessModal';
 export * from './Icons';

@@ -11,6 +11,7 @@ interface LookupStore {
   vehicles: LookupOption[];
   drivers: LookupOption[];
   storageUnits: LookupOption[];
+  transferUnits: LookupOption[];
 
   areas: LookupOption[];
   workDescriptions: LookupOption[];
@@ -21,6 +22,7 @@ interface LookupStore {
   setVehicles: (items: LookupOption[]) => void;
   setDrivers: (items: LookupOption[]) => void;
   setStorageUnits: (items: LookupOption[]) => void;
+  setTransferUnits: (items: LookupOption[]) => void;
 
   setAreas: (items: LookupOption[]) => void;
   setWorkDescriptions: (items: LookupOption[]) => void;
@@ -47,6 +49,7 @@ export const useLookupStore = create<LookupStore>((set) => ({
   vehicles: [],
   drivers: [],
   storageUnits: [],
+  transferUnits: [],
 
   areas: [],
   workDescriptions: [],
@@ -57,6 +60,7 @@ export const useLookupStore = create<LookupStore>((set) => ({
   setVehicles: (vehicles) => set({ vehicles }),
   setDrivers: (drivers) => set({ drivers }),
   setStorageUnits: (storageUnits) => set({ storageUnits }),
+  setTransferUnits: (transferUnits) => set({ transferUnits }),
 
   setAreas: (areas) => set({ areas }),
   setWorkDescriptions: (workDescriptions) => set({ workDescriptions }),
@@ -85,7 +89,14 @@ export async function loadLookups(companyId: string) {
 
   const storageQ = query(
     collection(db, "units"),
-    where("companyId", "==", companyId), // name
+    where("companyId", "==", companyId),
+    where("unitType", "==", "storage"),
+  );
+
+  const transferQ = query(
+    collection(db, "units"),
+    where("companyId", "==", companyId),
+    where("unitType", "==", "transfer"),
   );
 
   const areasQ = query(
@@ -107,6 +118,7 @@ export async function loadLookups(companyId: string) {
     vehiclesSnap,
     driversSnap,
     storageSnap,
+    transferSnap,
     areasSnap,
     workSnap,
     produceSnap,
@@ -114,6 +126,7 @@ export async function loadLookups(companyId: string) {
     getDocs(vehiclesQ),
     getDocs(driversQ),
     getDocs(storageQ),
+    getDocs(transferQ),
     getDocs(areasQ),
     getDocs(workQ),
     getDocs(productTypesQ),
@@ -131,6 +144,11 @@ export async function loadLookups(companyId: string) {
     storageUnits: storageSnap.docs.map((doc) =>
       mapLookup(doc, ["name", "unitName"]),
     ),
+
+    transferUnits: transferSnap.docs.map((doc) =>
+      mapLookup(doc, ["name", "unitName"]),
+    ),
+
     areas: areasSnap.docs.map((doc) => mapLookup(doc, ["name", "areaName"])),
 
     workDescriptions: workSnap.docs.map((doc) =>

@@ -4,16 +4,19 @@
  */
 
 export const Colors = {
-  primary: '#0C4A7D',
+  primary: '#022A67',
   secondary: '#84C44E',
   white: '#FFFFFF',
   
-  primaryLight: '#1A5A8F',
-  primaryDark: '#083A63',
+  primaryLight: '#0C4A7D',
+  primaryDark: '#011A42',
   secondaryLight: '#9AD460',
   secondaryDark: '#6BA43E',
   
-  background: '#FFFFFF',
+  background: {
+    default: '#FFFFFF',
+    subtle: '#F5F7FA',
+  },
   surface: '#F5F7FA',
   
   text: {
@@ -26,7 +29,7 @@ export const Colors = {
   border: {
     light: '#E5E7EB',
     default: '#D1D5DB',
-    focus: '#0C4A7D',
+    focus: '#022A67',
   },
   
   status: {

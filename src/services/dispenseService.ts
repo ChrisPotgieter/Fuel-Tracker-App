@@ -11,14 +11,16 @@ export interface DispenseData {
   purpose: string;
   date: string;
   vehicleType: string;
-  dispenseForm: string;
-  kmHrReading: number;
-  storageUnit: string;
+  dispenseFrom: string;
+  kmHrReading?: number;
+  storageUnit?: string;
+  transferUnitFrom?: string;
+  transferUnitTo?: string;
   fuelType: string;
   dispatchTo: string;
   openingBalance: number;
-  vehicleReg: string;
-  driver: string;
+  vehicleReg?: string;
+  driver?: string;
   dispense: number;
   reason1Area: string;
   reason2Description: string;
@@ -52,8 +54,13 @@ export const MOCK_STORAGE_UNITS = [
   { label: "Main Storage Tank", value: "main_storage" },
   { label: "Secondary Tank", value: "secondary_tank" },
   { label: "Backup Tank", value: "backup_tank" },
+];
+
+export const MOCK_TRANSFER_UNITS = [
+  { label: "Select Transfer Unit", value: "" },
   { label: "Transfer Unit A", value: "transfer_a" },
   { label: "Transfer Unit B", value: "transfer_b" },
+  { label: "Transfer Unit C", value: "transfer_c" },
 ];
 
 export const FUEL_OPTIONS = [
@@ -64,8 +71,8 @@ export const FUEL_OPTIONS = [
 
 export const DISPATCH_OPTIONS = [
   { label: "Select Dispatch To", value: "" },
-  { label: "Transfer Unit", value: "farm_a_north" },
-  { label: "Usage Vehicle", value: "farm_a_south" },
+  { label: "Transfer Unit", value: "transfer_unit" },
+  { label: "Usage Vehicle", value: "usage_vehicle" },
 ];
 
 export const MOCK_VEHICLES = [
