@@ -12,24 +12,24 @@
  */
 
 import {
-    collection,
-    doc,
-    getDoc,
-    getDocs,
-    increment,
-    limit,
-    onSnapshot,
-    orderBy,
-    query,
-    runTransaction,
-    startAfter,
-    Timestamp,
-    updateDoc,
-    where,
-    writeBatch,
-    type DocumentSnapshot,
-    type QueryConstraint,
-    type Unsubscribe,
+  collection,
+  doc,
+  getDoc,
+  getDocs,
+  increment,
+  limit,
+  onSnapshot,
+  orderBy,
+  query,
+  runTransaction,
+  startAfter,
+  Timestamp,
+  updateDoc,
+  where,
+  writeBatch,
+  type DocumentSnapshot,
+  type QueryConstraint,
+  type Unsubscribe,
 } from "firebase/firestore";
 
 import { db } from "./firebase";
@@ -135,7 +135,6 @@ export interface Transaction {
 export interface PurchaseFormData {
   type: "purchase";
   date: Date;
-  time: string;
   unitId: string;
   quantity: number;
   price: number;

@@ -74,7 +74,7 @@ export function DrawerMenu({
     {
       id: "logout",
       label: "Logout",
-      icon: "cart-outline",
+      icon: "exit-outline",
       onPress: async () => {
         onClose();
         await userAuthStore.getState().logout();

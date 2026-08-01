@@ -1,7 +1,8 @@
 import { Ionicons } from "@expo/vector-icons";
-import { useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import {
   Alert,
+  Keyboard,
   KeyboardAvoidingView,
   Platform,
   ScrollView,
@@ -12,16 +13,26 @@ import {
   View,
 } from "react-native";
 
+import { db } from "@/app/services/firebase";
 import { useLookupStore } from "@/app/services/lookupService";
 import { Dropdown } from "@/components/common/Dropdown";
 import { StepIndicator } from "@/components/common/StepIndicator";
 import { SuccessModal } from "@/components/common/SuccessModal";
 import { WizardHeader } from "@/components/common/WizardHeader";
-import { purchaseService, PurchaseData } from "@/services/purchaseService";
+// Use the real transaction pipeline — same one the web TransactionForm calls.
+import { recordTransactionHistory } from "@/app/services/historyService";
+import {
+  createTransaction,
+  type PurchaseFormData,
+  type Transaction,
+} from "@/app/services/transactionService";
+import { DateTimeField } from "@/components/common/DateTimeField";
+import { userAuthStore } from "@/stores/userAuthStore";
 import { Colors } from "@/theme/colors";
 import { BorderRadius, Spacing } from "@/theme/spacing";
 import { Typography } from "@/theme/typography";
 import { Validators } from "@/utils/validation";
+import { doc, getDoc } from "@firebase/firestore";
 
 interface FormField {
   value: string;
@@ -34,8 +45,8 @@ interface FormState {
   vatNumber: FormField;
   orderNumber: FormField;
   date: FormField;
+  time: FormField;
   unit: FormField;
-  fuelType: FormField;
   litres: FormField;
   pricePerLitre: FormField;
   invoiceNumber: FormField;
@@ -53,17 +64,26 @@ const initialFormState: FormState = {
   vatNumber: createInitialField(),
   orderNumber: createInitialField(),
   date: createInitialField(new Date().toISOString().split("T")[0]),
+  time: createInitialField(new Date().toTimeString().slice(0, 5)),
   unit: createInitialField(),
-  fuelType: createInitialField(),
   litres: createInitialField(),
   pricePerLitre: createInitialField(),
   invoiceNumber: createInitialField(),
   notes: createInitialField(),
 };
 
+interface SelectedUnitInfo {
+  name: string;
+  currentBalance: number;
+  currentPrice: number;
+  tankSize?: number;
+  fuelType?: string;
+  type?: "storage" | "transfer";
+}
+
 interface NewPurchaseScreenProps {
   onBack?: () => void;
-  onSuccess?: (data: PurchaseData) => void;
+  onSuccess?: (transactionId: string | string[]) => void;
 }
 
 const STEP_TITLES = [
@@ -73,20 +93,37 @@ const STEP_TITLES = [
   "Confirm Purchase",
 ];
 
-const FUEL_OPTIONS = [
-  { label: "Select Fuel Type", value: "" },
-  { label: "Diesel", value: "diesel" },
-  { label: "Petrol", value: "petrol" },
-];
-
-export function NewPurchaseScreen({ onBack, onSuccess }: NewPurchaseScreenProps) {
+export function NewPurchaseScreen({
+  onBack,
+  onSuccess,
+}: NewPurchaseScreenProps) {
   const [form, setForm] = useState<FormState>(initialFormState);
   const [currentStep, setCurrentStep] = useState(1);
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [showSuccessModal, setShowSuccessModal] = useState(false);
-  const [savedData, setSavedData] = useState<PurchaseData | null>(null);
-
+  const [savedTransactionId, setSavedTransactionId] = useState<
+    string | string[] | null
+  >(null);
+  const [purchaseDate, setPurchaseDate] = useState<Date>(new Date());
+  const [purchaseTime, setPurchaseTime] = useState<Date>(new Date());
   const storageUnits = useLookupStore((s) => s.storageUnits);
+  const transferUnits = useLookupStore((s) => s.transferUnits);
+  const units = useMemo(
+    () => [...storageUnits, ...transferUnits],
+    [storageUnits, transferUnits],
+  );
+
+  const companyId = userAuthStore((s) => s.companyId);
+  // Adjust this to whatever field your auth store actually exposes for the
+  // signed-in user's uid (userId / uid / user?.uid, etc).
+  const userId = userAuthStore((s) => s.uid);
+
+  const [companyName, setCompanyName] = useState<string>("");
+  const [companyVat, setCompanyVat] = useState<string>("");
+  const [selectedUnit, setSelectedUnit] = useState<SelectedUnitInfo | null>(
+    null,
+  );
+  const [tankWarning, setTankWarning] = useState<string>("");
 
   const updateField = (fieldName: keyof FormState, value: string) => {
     setForm((prev) => ({
@@ -100,19 +137,97 @@ export function NewPurchaseScreen({ onBack, onSuccess }: NewPurchaseScreenProps)
     }));
   };
 
+  // Company display info
+  useEffect(() => {
+    if (!companyId) return;
+
+    const loadCompanyBasicInfo = async () => {
+      try {
+        const companyDoc = await getDoc(doc(db, "companies", companyId));
+        if (companyDoc.exists()) {
+          const companyData = companyDoc.data();
+          setCompanyName(
+            companyData["companyName"] || "Company Name Not Found",
+          );
+          setCompanyVat(companyData["vatNo"] || "");
+        }
+      } catch (error) {
+        console.error("Error loading company basic info:", error);
+        setCompanyName("Error Loading Company");
+      }
+    };
+
+    loadCompanyBasicInfo();
+  }, [companyId]);
+
+  // Fetch fresh unit balance/price/tank size whenever the selected unit changes
+  // (mirrors TransactionForm's fetchFreshUnitBalance on the web).
+  useEffect(() => {
+    const unitId = form.unit.value;
+    if (!unitId) {
+      setSelectedUnit(null);
+      return;
+    }
+
+    let cancelled = false;
+
+    const fetchUnit = async () => {
+      try {
+        const unitDoc = await getDoc(doc(db, "units", unitId));
+        if (cancelled) return;
+        if (unitDoc.exists()) {
+          const data = unitDoc.data();
+          setSelectedUnit({
+            name: data.name || "",
+            currentBalance: data.currentBalance ?? 0,
+            currentPrice: data.currentPrice ?? 0,
+            tankSize: data.tankSize,
+            fuelType: data.fuelType,
+            type: data.type,
+          });
+        } else {
+          setSelectedUnit(null);
+        }
+      } catch (err) {
+        console.error("Failed to fetch unit balance:", err);
+        setSelectedUnit(null);
+      }
+    };
+
+    fetchUnit();
+    return () => {
+      cancelled = true;
+    };
+  }, [form.unit.value]);
+
+  // Tank capacity warning, same logic as web's purchase branch
+  useEffect(() => {
+    const litres = parseFloat(form.litres.value);
+    if (!selectedUnit || !selectedUnit.tankSize || !litres || litres <= 0) {
+      setTankWarning("");
+      return;
+    }
+
+    const unitLabel =
+      selectedUnit.type === "transfer" ? "Transfer unit" : "Tank";
+    const closingBalance = selectedUnit.currentBalance + litres;
+    if (closingBalance > selectedUnit.tankSize) {
+      setTankWarning(
+        `${unitLabel} capacity exceeded! ${unitLabel} size: ${selectedUnit.tankSize}L, Current: ${selectedUnit.currentBalance}L, Available: ${selectedUnit.tankSize - selectedUnit.currentBalance}L`,
+      );
+    } else if (closingBalance > selectedUnit.tankSize * 0.9) {
+      setTankWarning(
+        `This purchase will fill the ${unitLabel.toLowerCase()} to ${((closingBalance / selectedUnit.tankSize) * 100).toFixed(1)}% capacity`,
+      );
+    } else {
+      setTankWarning("");
+    }
+  }, [form.litres.value, selectedUnit]);
+
   const validateField = (fieldName: keyof FormState, value: string): string => {
     switch (fieldName) {
-      case "company":
-        return Validators.required(value, "Company").error || "";
-      case "vatNumber":
-        if (!value) return "";
-        return Validators.isValidVAT(value).error || "";
-      case "orderNumber":
-        return Validators.required(value, "Order Number").error || "";
       case "unit":
         return Validators.required(value, "Unit").error || "";
-      case "fuelType":
-        return Validators.required(value, "Fuel Type").error || "";
       case "litres":
         if (!Validators.required(value, "Litres").isValid)
           return "Litres is required";
@@ -120,13 +235,16 @@ export function NewPurchaseScreen({ onBack, onSuccess }: NewPurchaseScreenProps)
       case "pricePerLitre":
         if (!Validators.required(value, "Price per Litre").isValid)
           return "Price per Litre is required";
-        return Validators.isPositiveNumber(value, "Price per Litre").error || "";
+        return (
+          Validators.isPositiveNumber(value, "Price per Litre").error || ""
+        );
       case "invoiceNumber":
         return Validators.required(value, "Invoice Number").error || "";
       case "date":
         if (!Validators.required(value, "Date").isValid)
           return "Date is required";
         return Validators.isValidDate(value, "Date").error || "";
+
       default:
         return "";
     }
@@ -149,16 +267,13 @@ export function NewPurchaseScreen({ onBack, onSuccess }: NewPurchaseScreenProps)
 
     switch (currentStep) {
       case 1:
-        fieldsToValidate = ["company", "orderNumber"];
+        fieldsToValidate = [];
         break;
       case 2:
-        fieldsToValidate = ["unit", "fuelType"];
+        fieldsToValidate = ["unit"];
         break;
       case 3:
         fieldsToValidate = ["litres", "pricePerLitre", "invoiceNumber"];
-        break;
-      case 4:
-        fieldsToValidate = ["date"];
         break;
     }
 
@@ -200,66 +315,111 @@ export function NewPurchaseScreen({ onBack, onSuccess }: NewPurchaseScreenProps)
       return;
     }
 
+    if (!companyId) {
+      Alert.alert("Error", "No company selected.");
+      return;
+    }
+
+    if (!userId) {
+      Alert.alert("Error", "Could not determine the current user.");
+      return;
+    }
+
     setIsSubmitting(true);
 
     try {
-      const result = await purchaseService.savePurchase({
-        company: form.company.value,
-        vatNumber: form.vatNumber.value,
-        orderNumber: form.orderNumber.value,
-        date: form.date.value,
-        unit: form.unit.value,
-        openingBalance: 0,
-        litres: parseFloat(form.litres.value),
-        pricePerLitre: parseFloat(form.pricePerLitre.value),
-        invoiceNumber: form.invoiceNumber.value,
-      });
+      const quantity = parseFloat(form.litres.value) || 0;
+      const price = parseFloat(form.pricePerLitre.value) || 0;
 
-      if (result.success && result.data) {
-        setSavedData(result.data);
-        setShowSuccessModal(true);
-      } else {
-        Alert.alert("Error", result.error || "Failed to save purchase.");
+      const purchaseData: PurchaseFormData = {
+        type: "purchase",
+        date: purchaseDate,
+        unitId: form.unit.value,
+        quantity,
+        price,
+        invoiceNo: form.invoiceNumber.value,
+        orderNumber: form.orderNumber.value || undefined,
+      };
+
+      // Purchases are always a single transaction (no FIFO batch splitting
+      // like dispatches can have), so this is always a string, never string[].
+      const transactionId = (await createTransaction(
+        companyId,
+        purchaseData,
+        userId,
+      )) as string;
+
+      // Record history using the transaction as actually written to
+      // Firestore, not a recomputed copy — avoids drift between what
+      // createTransaction calculated (FIFO price, balances) and what
+      // we'd naively reconstruct here.
+      try {
+        const txSnap = await getDoc(doc(db, "transactions", transactionId));
+        if (txSnap.exists()) {
+          const transaction = {
+            ...txSnap.data(),
+            transactionId: txSnap.id,
+          } as Transaction;
+
+          await recordTransactionHistory({
+            companyId,
+            transaction,
+            transactionId,
+            userId,
+          });
+        }
+      } catch (historyError) {
+        // Don't block the user's success flow on a history-write failure —
+        // the transaction itself already committed successfully.
+        console.error("Failed to record purchase history:", historyError);
       }
+
+      setSavedTransactionId(transactionId);
+      Keyboard.dismiss();
+      setTimeout(() => {
+        setShowSuccessModal(true);
+      }, 100);
     } catch (error) {
-      Alert.alert("Error", "An unexpected error occurred.");
+      Alert.alert(
+        "Error",
+        error instanceof Error ? error.message : "Failed to save purchase.",
+      );
     } finally {
       setIsSubmitting(false);
     }
   };
-
   const handleSuccessModalDone = () => {
     setShowSuccessModal(false);
     setForm(initialFormState);
     setCurrentStep(1);
-    if (savedData) {
-      onSuccess?.(savedData);
+    setSelectedUnit(null);
+    if (savedTransactionId) {
+      onSuccess?.(savedTransactionId);
     }
-    setSavedData(null);
+    setSavedTransactionId(null);
   };
 
   const renderStep1 = () => (
     <View style={styles.stepContent}>
       <FormInput
         label="Company Name"
-        value={form.company.value}
-        onChangeText={(text) => updateField("company", text)}
-        onBlur={() => handleBlur("company")}
-        error={form.company.touched ? form.company.error : ""}
+        value={companyName}
+        onChangeText={() => {}}
+        onBlur={() => {}}
         placeholder="Enter company name"
         icon="business-outline"
+        disabled
       />
 
       <FormInput
         label="VAT Number"
-        value={form.vatNumber.value}
-        onChangeText={(text) => updateField("vatNumber", text)}
-        onBlur={() => handleBlur("vatNumber")}
-        error={form.vatNumber.touched ? form.vatNumber.error : ""}
+        value={companyVat}
+        onChangeText={() => {}}
+        onBlur={() => {}}
         placeholder="Enter VAT number"
         icon="document-text-outline"
-        keyboardType="numeric"
         optional
+        disabled
       />
 
       <FormInput
@@ -270,6 +430,7 @@ export function NewPurchaseScreen({ onBack, onSuccess }: NewPurchaseScreenProps)
         error={form.orderNumber.touched ? form.orderNumber.error : ""}
         placeholder="Enter order number"
         icon="receipt-outline"
+        optional
       />
     </View>
   );
@@ -279,7 +440,7 @@ export function NewPurchaseScreen({ onBack, onSuccess }: NewPurchaseScreenProps)
       <Dropdown
         label="Select Unit"
         value={form.unit.value}
-        options={storageUnits.map((unit) => ({
+        options={units.map((unit) => ({
           label: unit.name,
           value: unit.id,
         }))}
@@ -291,24 +452,42 @@ export function NewPurchaseScreen({ onBack, onSuccess }: NewPurchaseScreenProps)
         icon="cube-outline"
       />
 
-      <Dropdown
-        label="Fuel Type"
-        value={form.fuelType.value}
-        options={FUEL_OPTIONS}
-        onSelect={(value) => {
-          updateField("fuelType", value);
-          handleBlur("fuelType");
-        }}
-        error={form.fuelType.touched ? form.fuelType.error : ""}
-        icon="flame-outline"
-      />
+      {selectedUnit && (
+        <View style={infoBoxStyles.container}>
+          <Text style={infoBoxStyles.text}>
+            Current Balance:{" "}
+            <Text style={infoBoxStyles.bold}>
+              {selectedUnit.currentBalance}L
+            </Text>{" "}
+            at{" "}
+            <Text style={infoBoxStyles.bold}>
+              R{selectedUnit.currentPrice.toFixed(2)}/L
+            </Text>
+          </Text>
+          {selectedUnit.fuelType && (
+            <Text style={infoBoxStyles.textMuted}>
+              Fuel Type: {selectedUnit.fuelType}
+            </Text>
+          )}
+          {selectedUnit.tankSize ? (
+            <Text style={infoBoxStyles.textMuted}>
+              Tank Level:{" "}
+              {(
+                (selectedUnit.currentBalance / selectedUnit.tankSize) *
+                100
+              ).toFixed(1)}
+              %
+            </Text>
+          ) : null}
+        </View>
+      )}
     </View>
   );
 
   const renderStep3 = () => (
     <View style={styles.stepContent}>
       <FormInput
-        label="Litres Purchased"
+        label="Litres"
         value={form.litres.value}
         onChangeText={(text) => updateField("litres", text)}
         onBlur={() => handleBlur("litres")}
@@ -317,6 +496,17 @@ export function NewPurchaseScreen({ onBack, onSuccess }: NewPurchaseScreenProps)
         icon="water-outline"
         keyboardType="numeric"
       />
+
+      {tankWarning ? (
+        <View style={warningStyles.container}>
+          <Ionicons
+            name="warning-outline"
+            size={16}
+            color={Colors.status.error}
+          />
+          <Text style={warningStyles.text}>{tankWarning}</Text>
+        </View>
+      ) : null}
 
       <FormInput
         label="Price per Litre (R)"
@@ -343,13 +533,11 @@ export function NewPurchaseScreen({ onBack, onSuccess }: NewPurchaseScreenProps)
 
   const renderStep4 = () => (
     <View style={styles.stepContent}>
-      <FormInput
+      <DateTimeField
         label="Date"
-        value={form.date.value}
-        onChangeText={(text) => updateField("date", text)}
-        onBlur={() => handleBlur("date")}
-        error={form.date.touched ? form.date.error : ""}
-        placeholder="YYYY-MM-DD"
+        mode="date"
+        value={purchaseDate}
+        onChange={setPurchaseDate}
         icon="calendar-outline"
       />
 
@@ -359,7 +547,7 @@ export function NewPurchaseScreen({ onBack, onSuccess }: NewPurchaseScreenProps)
         onChangeText={(text) => updateField("notes", text)}
         onBlur={() => {}}
         error=""
-        placeholder="Enter any notes (optional)"
+        placeholder="Enter any notes (optional, not saved with transaction)"
         icon="create-outline"
         optional
         multiline
@@ -410,7 +598,10 @@ export function NewPurchaseScreen({ onBack, onSuccess }: NewPurchaseScreenProps)
             </TouchableOpacity>
           ) : (
             <TouchableOpacity
-              style={[styles.submitButton, isSubmitting && styles.buttonDisabled]}
+              style={[
+                styles.submitButton,
+                isSubmitting && styles.buttonDisabled,
+              ]}
               onPress={handleSubmit}
               disabled={isSubmitting}
             >
@@ -447,6 +638,7 @@ interface FormInputProps {
   keyboardType?: "default" | "numeric" | "email-address" | "decimal-pad";
   optional?: boolean;
   multiline?: boolean;
+  disabled?: boolean;
 }
 
 function FormInput({
@@ -460,6 +652,7 @@ function FormInput({
   keyboardType = "default",
   optional = false,
   multiline = false,
+  disabled = false,
 }: FormInputProps) {
   const [isFocused, setIsFocused] = useState(false);
 
@@ -472,9 +665,10 @@ function FormInput({
       <View
         style={[
           inputStyles.inputContainer,
-          isFocused && inputStyles.inputContainerFocused,
+          isFocused && !disabled && inputStyles.inputContainerFocused,
           error && inputStyles.inputContainerError,
           multiline && inputStyles.inputContainerMultiline,
+          disabled && inputStyles.inputContainerDisabled,
         ]}
       >
         {icon && (
@@ -492,10 +686,13 @@ function FormInput({
           />
         )}
         <TextInput
-          style={[inputStyles.textInput, multiline && inputStyles.textInputMultiline]}
+          style={[
+            inputStyles.textInput,
+            multiline && inputStyles.textInputMultiline,
+          ]}
           value={value}
           onChangeText={onChangeText}
-          onFocus={() => setIsFocused(true)}
+          onFocus={() => !disabled && setIsFocused(true)}
           onBlur={() => {
             setIsFocused(false);
             onBlur();
@@ -507,6 +704,7 @@ function FormInput({
           multiline={multiline}
           numberOfLines={multiline ? 3 : 1}
           textAlignVertical={multiline ? "top" : "center"}
+          editable={!disabled}
         />
       </View>
       {error ? (
@@ -547,6 +745,10 @@ const inputStyles = StyleSheet.create({
     paddingHorizontal: Spacing.md,
     minHeight: 52,
   },
+  inputContainerDisabled: {
+    backgroundColor: "#F5F5F5",
+    opacity: 0.6,
+  },
   inputContainerFocused: {
     borderColor: Colors.primary,
     borderWidth: 2,
@@ -582,6 +784,46 @@ const inputStyles = StyleSheet.create({
     ...Typography.caption,
     color: Colors.status.error,
     marginLeft: Spacing.xs,
+  },
+});
+
+const infoBoxStyles = StyleSheet.create({
+  container: {
+    padding: Spacing.md,
+    backgroundColor: "#EBF5FF",
+    borderRadius: BorderRadius.md,
+    marginBottom: Spacing.lg,
+  },
+  text: {
+    ...Typography.body,
+    color: "#1E40AF",
+  },
+  textMuted: {
+    ...Typography.caption,
+    color: "#2563EB",
+    marginTop: 2,
+  },
+  bold: {
+    fontWeight: "700",
+  },
+});
+
+const warningStyles = StyleSheet.create({
+  container: {
+    flexDirection: "row",
+    alignItems: "flex-start",
+    backgroundColor: "#FEF9C3",
+    borderColor: "#FDE68A",
+    borderWidth: 1,
+    borderRadius: BorderRadius.md,
+    padding: Spacing.sm,
+    marginBottom: Spacing.md,
+  },
+  text: {
+    ...Typography.caption,
+    color: "#92400E",
+    marginLeft: Spacing.xs,
+    flex: 1,
   },
 });
 

@@ -6,6 +6,7 @@ import {
   Image,
   ImageBackground,
   KeyboardAvoidingView,
+  Linking,
   Platform,
   ScrollView,
   StyleSheet,
@@ -97,6 +98,18 @@ export function LoginScreen({
     }
   };
 
+  const handleRegister = async () => {
+    const url = "https://ftsm-web-platform.web.app/register";
+
+    const supported = await Linking.canOpenURL(url);
+
+    if (supported) {
+      await Linking.openURL(url);
+    } else {
+      console.error("Cannot open URL:", url);
+    }
+  };
+
   return (
     <ImageBackground
       source={require("@/assets/images/frsm/FRSM_LOGIN.png")}
@@ -182,6 +195,16 @@ export function LoginScreen({
               >
                 <Text style={styles.forgotPasswordText}>Forgot Password?</Text>
               </TouchableOpacity>
+              <TouchableOpacity
+                onPress={handleRegister}
+                style={styles.registerButton}
+                disabled={loading}
+              >
+                <Text style={styles.registerText}>
+                  Don't have an account?{" "}
+                  <Text style={styles.registerLink}>Register</Text>
+                </Text>
+              </TouchableOpacity>
             </View>
           </View>
         </ScrollView>
@@ -254,5 +277,26 @@ const styles = StyleSheet.create({
   forgotPasswordText: {
     ...Typography.link,
     color: Colors.primary,
+  },
+
+  registerButton: {
+    alignSelf: "center",
+    marginTop: Spacing.lg,
+    paddingVertical: Spacing.md,
+    paddingHorizontal: Spacing.xl,
+    borderRadius: 12,
+    borderWidth: 1,
+    borderColor: Colors.primary,
+    backgroundColor: "rgba(255,255,255,0.85)",
+  },
+
+  registerText: {
+    ...Typography.body,
+    color: Colors.text.secondary,
+  },
+
+  registerLink: {
+    color: Colors.primary,
+    fontWeight: "700",
   },
 });

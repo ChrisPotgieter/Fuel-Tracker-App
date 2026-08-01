@@ -1,11 +1,5 @@
 import { Ionicons } from "@expo/vector-icons";
-import {
-  Modal,
-  StyleSheet,
-  Text,
-  TouchableOpacity,
-  View,
-} from "react-native";
+import { Modal, StyleSheet, Text, TouchableOpacity, View } from "react-native";
 
 import { Colors } from "@/theme/colors";
 import { BorderRadius, Spacing } from "@/theme/spacing";
@@ -36,7 +30,7 @@ export function SuccessModal({
       <View style={styles.overlay}>
         <View style={styles.container}>
           <View style={styles.iconContainer}>
-            <Ionicons name="checkmark" size={40} color={Colors.white} />
+            <Ionicons name="checkmark" size={36} color={Colors.white} />
           </View>
 
           <Text style={styles.title}>{title}</Text>
@@ -60,7 +54,8 @@ const styles = StyleSheet.create({
     padding: Spacing.xl,
   },
   container: {
-    backgroundColor: "#E8F5E9",
+    // plain white card matching the mockup, not a tinted green box
+    backgroundColor: Colors.white,
     borderRadius: BorderRadius.xl,
     padding: Spacing.xl,
     paddingVertical: Spacing.xxl,
@@ -74,9 +69,9 @@ const styles = StyleSheet.create({
     elevation: 8,
   },
   iconContainer: {
-    width: 64,
-    height: 64,
-    borderRadius: 32,
+    width: 60,
+    height: 60,
+    borderRadius: 30,
     backgroundColor: Colors.secondary,
     alignItems: "center",
     justifyContent: "center",
@@ -84,10 +79,11 @@ const styles = StyleSheet.create({
   },
   title: {
     ...Typography.h3,
-    color: Colors.secondary,
+    color: Colors.text.primary,
     fontWeight: "700",
     textAlign: "center",
     marginBottom: Spacing.xs,
+    fontSize: 17,
   },
   message: {
     ...Typography.body,
@@ -96,17 +92,15 @@ const styles = StyleSheet.create({
     marginBottom: Spacing.xl,
   },
   button: {
-    borderWidth: 2,
-    borderColor: Colors.primary,
+    backgroundColor: Colors.secondary,
     borderRadius: BorderRadius.lg,
     paddingVertical: Spacing.md,
-    paddingHorizontal: Spacing.xxxl,
-    minWidth: 120,
+    width: "100%",
     alignItems: "center",
   },
   buttonText: {
     ...Typography.button,
-    color: Colors.primary,
+    color: Colors.white,
     fontSize: 16,
     fontWeight: "600",
   },

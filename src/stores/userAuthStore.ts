@@ -81,10 +81,12 @@ export const userAuthStore = create<AuthStore>((set, get) => ({
       console.log(primaryCompanyId);
       if (primaryCompanyId) {
         const data = await loadLookups(primaryCompanyId);
-
+        console.log("LOAD");
+        console.log(data);
         useLookupStore.getState().setVehicles(data.vehicles);
         useLookupStore.getState().setDrivers(data.drivers);
         useLookupStore.getState().setStorageUnits(data.storageUnits);
+        useLookupStore.getState().setTransferUnits(data.transferUnits);
         useLookupStore.getState().setAreas(data.areas);
         useLookupStore.getState().setWorkDescriptions(data.workDescriptions);
         useLookupStore.getState().setProductTypes(data.productTypes);

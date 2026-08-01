@@ -1,4 +1,11 @@
-import { collection, getDocs, query, where } from "@firebase/firestore";
+import {
+  collection,
+  doc,
+  getDoc,
+  getDocs,
+  query,
+  where,
+} from "@firebase/firestore";
 import { create } from "zustand";
 import { db } from "./firebase";
 
@@ -45,6 +52,17 @@ function mapLookup(doc: any, nameFieldCandidates: string[]): LookupOption {
   };
 }
 
+// productTypes / workDescriptions are stored as plain string arrays
+// directly on the company document, not as a separate collection
+// queried by companyId. Each string doubles as both id and name.
+function stringArrayToOptions(arr: unknown): LookupOption[] {
+  if (!Array.isArray(arr)) return [];
+
+  return arr
+    .filter((v): v is string => typeof v === "string" && v.trim().length > 0)
+    .map((v) => ({ id: v, name: v }));
+}
+
 export const useLookupStore = create<LookupStore>((set) => ({
   vehicles: [],
   drivers: [],
@@ -64,7 +82,6 @@ export const useLookupStore = create<LookupStore>((set) => ({
 
   setAreas: (areas) => set({ areas }),
   setWorkDescriptions: (workDescriptions) => set({ workDescriptions }),
-
   setProductTypes: (productTypes) => set({ productTypes }),
 
   setLoading: (loading) => set({ loading }),
@@ -77,42 +94,38 @@ export async function loadLookups(companyId: string) {
 
   const vehiclesQ = query(
     collection(db, "vehicles"),
-    where("companyId", "==", companyId), //vehicleNumber
+    where("companyId", "==", companyId),
+    where("isActive", "==", true),
   );
-
-  console.log(vehiclesQ);
 
   const driversQ = query(
     collection(db, "drivers"),
-    where("companyId", "==", companyId), //name
+    where("companyId", "==", companyId),
+    where("isActive", "==", true),
   );
 
+  // units collection stores discriminator as "type", not "unitType"
   const storageQ = query(
     collection(db, "units"),
     where("companyId", "==", companyId),
-    where("unitType", "==", "storage"),
+    where("type", "==", "storage"),
+    where("isActive", "==", true),
   );
 
   const transferQ = query(
     collection(db, "units"),
     where("companyId", "==", companyId),
-    where("unitType", "==", "transfer"),
+    where("type", "==", "transfer"),
+    where("isActive", "==", true),
   );
 
   const areasQ = query(
     collection(db, "areas"),
-    where("companyId", "==", companyId), // name
+    where("companyId", "==", companyId),
+    where("isActive", "==", true),
   );
 
-  const workQ = query(
-    collection(db, "workDescriptions"),
-    where("companyId", "==", companyId), //name
-  );
-
-  const productTypesQ = query(
-    collection(db, "productTypes"),
-    where("companyId", "==", companyId), // name
-  );
+  const companyRef = doc(db, "companies", companyId);
 
   const [
     vehiclesSnap,
@@ -120,17 +133,17 @@ export async function loadLookups(companyId: string) {
     storageSnap,
     transferSnap,
     areasSnap,
-    workSnap,
-    produceSnap,
+    companySnap,
   ] = await Promise.all([
     getDocs(vehiclesQ),
     getDocs(driversQ),
     getDocs(storageQ),
     getDocs(transferQ),
     getDocs(areasQ),
-    getDocs(workQ),
-    getDocs(productTypesQ),
+    getDoc(companyRef),
   ]);
+
+  const companyData = companySnap.exists() ? companySnap.data() : {};
 
   return {
     vehicles: vehiclesSnap.docs.map((doc) =>
@@ -151,12 +164,12 @@ export async function loadLookups(companyId: string) {
 
     areas: areasSnap.docs.map((doc) => mapLookup(doc, ["name", "areaName"])),
 
-    workDescriptions: workSnap.docs.map((doc) =>
-      mapLookup(doc, ["name", "description", "workName"]),
+    workDescriptions: stringArrayToOptions(
+      companyData.companyProfile?.workDescriptions,
     ),
 
-    productTypes: produceSnap.docs.map((doc) =>
-      mapLookup(doc, ["name", "typeName"]),
+    productTypes: stringArrayToOptions(
+      companyData.companyProfile?.productTypes,
     ),
   };
 }

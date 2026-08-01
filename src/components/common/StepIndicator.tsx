@@ -10,43 +10,31 @@ interface StepIndicatorProps {
 }
 
 export function StepIndicator({ currentStep, totalSteps }: StepIndicatorProps) {
+  const steps = Array.from({ length: totalSteps }, (_, i) => i + 1);
+
   return (
     <View style={styles.container}>
-      {Array.from({ length: totalSteps }, (_, index) => {
-        const stepNumber = index + 1;
-        const isActive = stepNumber === currentStep;
-        const isCompleted = stepNumber < currentStep;
+      {steps.map((stepNumber, index) => {
+        const isReached = stepNumber <= currentStep;
+        // Line sits between this circle and the next — active only if
+        // the *next* step has also been reached.
+        const isLineActive = stepNumber < currentStep;
+        const isLast = index === steps.length - 1;
 
         return (
-          <View key={stepNumber} style={styles.stepWrapper}>
-            {index > 0 && (
-              <View
-                style={[
-                  styles.line,
-                  (isCompleted || isActive) && styles.lineActive,
-                ]}
-              />
-            )}
-            <View
-              style={[
-                styles.circle,
-                isActive && styles.circleActive,
-                isCompleted && styles.circleCompleted,
-              ]}
-            >
+          <View key={stepNumber} style={styles.stepGroup}>
+            <View style={[styles.circle, isReached && styles.circleActive]}>
               <Text
                 style={[
                   styles.stepNumber,
-                  (isActive || isCompleted) && styles.stepNumberActive,
+                  isReached && styles.stepNumberActive,
                 ]}
               >
                 {stepNumber}
               </Text>
             </View>
-            {index < totalSteps - 1 && (
-              <View
-                style={[styles.line, isCompleted && styles.lineActive]}
-              />
+            {!isLast && (
+              <View style={[styles.line, isLineActive && styles.lineActive]} />
             )}
           </View>
         );
@@ -59,41 +47,42 @@ const styles = StyleSheet.create({
   container: {
     flexDirection: "row",
     alignItems: "center",
-    justifyContent: "center",
     paddingVertical: Spacing.lg,
     paddingHorizontal: Spacing.xl,
   },
-  stepWrapper: {
+  // Each group = one circle + the line that follows it (except the last).
+  // No group-level flex:1, so the circle is never isolated from its line.
+  stepGroup: {
     flexDirection: "row",
     alignItems: "center",
+    flex: 1,
   },
   circle: {
-    width: 36,
-    height: 36,
-    borderRadius: 18,
-    backgroundColor: Colors.border.default,
+    width: 40,
+    height: 40,
+    borderRadius: 20,
+    backgroundColor: "#E0E0E0",
     alignItems: "center",
     justifyContent: "center",
   },
   circleActive: {
     backgroundColor: Colors.primary,
   },
-  circleCompleted: {
-    backgroundColor: Colors.secondary,
-  },
   stepNumber: {
     ...Typography.bodySemiBold,
-    color: Colors.white,
+    color: "#9E9E9E",
+    fontSize: 18,
   },
   stepNumberActive: {
     color: Colors.white,
   },
   line: {
-    width: 40,
+    flex: 1,
     height: 2,
-    backgroundColor: Colors.border.default,
+    backgroundColor: "#E0E0E0",
+    marginHorizontal: Spacing.xs,
   },
   lineActive: {
-    backgroundColor: Colors.secondary,
+    backgroundColor: Colors.primary,
   },
 });

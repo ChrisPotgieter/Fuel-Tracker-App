@@ -12,24 +12,25 @@
  */
 
 import {
-    collection,
-    doc,
-    getDocs,
-    limit,
-    orderBy,
-    query,
-    Timestamp,
-    where,
-    writeBatch,
-    type DocumentSnapshot,
+  collection,
+  doc,
+  getDocs,
+  limit,
+  orderBy,
+  query,
+  startAfter,
+  Timestamp,
+  where,
+  writeBatch,
+  type DocumentSnapshot,
 } from "firebase/firestore";
 
 import { db } from "./firebase";
 import type {
-    DispenseFormData,
-    PurchaseFormData,
-    Transaction,
-    TransactionFormData,
+  DispenseFormData,
+  PurchaseFormData,
+  Transaction,
+  TransactionFormData,
 } from "./transactionService";
 
 // ─── Types ────────────────────────────────────────────────────────────────────
@@ -404,5 +405,49 @@ export async function getHistory(
     records,
     hasMore: snapshot.docs.length > pageSize,
     lastDoc: snapshot.docs[pageSize - 1],
+  };
+}
+
+export interface CompanyHistoryFilters {
+  unitType?: "storage" | "transfer";
+  eventType?: HistoryEventType;
+  limit?: number;
+  lastDoc?: DocumentSnapshot;
+}
+
+export async function getCompanyHistory(
+  companyId: string,
+  filters: CompanyHistoryFilters = {},
+): Promise<{
+  records: HistoryRecord[];
+  hasMore: boolean;
+  lastDoc?: DocumentSnapshot;
+}> {
+  const ref = collection(db, "history");
+  const constraints = [where("companyId", "==", companyId)];
+
+  if (filters.unitType) {
+    // dot-path filter into the nested snapshot map
+    constraints.push(where("snapshot.unitType", "==", filters.unitType));
+  }
+  if (filters.eventType) {
+    constraints.push(where("eventType", "==", filters.eventType));
+  }
+
+  constraints.push(orderBy("createdAt", "desc"));
+  if (filters.lastDoc) constraints.push(startAfter(filters.lastDoc));
+
+  const pageSize = filters.limit ?? 20;
+  constraints.push(limit(pageSize + 1));
+
+  const snapshot = await getDocs(query(ref, ...constraints));
+  const records = snapshot.docs
+    .slice(0, pageSize)
+    .map((d) => ({ ...d.data(), historyId: d.id }) as HistoryRecord);
+
+  return {
+    records,
+    hasMore: snapshot.docs.length > pageSize,
+    lastDoc: snapshot.docs[Math.min(pageSize, snapshot.docs.length) - 1],
   };
 }

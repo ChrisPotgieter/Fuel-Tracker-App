@@ -1,0 +1,29 @@
+{
+  "project_info": {
+    "project_number": "864589195467",
+    "project_id": "ftsm-web-platform",
+    "storage_bucket": "ftsm-web-platform.firebasestorage.app"
+  },
+  "client": [
+    {
+      "client_info": {
+        "mobilesdk_app_id": "1:864589195467:android:dded677d591ec64210134e",
+        "android_client_info": {
+          "package_name": "com.ftsmanagement.frsm"
+        }
+      },
+      "oauth_client": [],
+      "api_key": [
+        {
+          "current_key": "AIzaSyCnR2r6ZvLeVdag6j5AHdfQ6BOkh5tR2Iw"
+        }
+      ],
+      "services": {
+        "appinvite_service": {
+          "other_platform_oauth_client": []
+        }
+      }
+    }
+  ],
+  "configuration_version": "1"
+}

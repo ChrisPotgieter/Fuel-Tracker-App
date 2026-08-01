@@ -1,5 +1,5 @@
 import { Ionicons } from "@expo/vector-icons";
-import { useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import {
   Alert,
   KeyboardAvoidingView,
@@ -12,23 +12,32 @@ import {
   View,
 } from "react-native";
 
+import { db } from "@/app/services/firebase";
+import { recordTransactionHistory } from "@/app/services/historyService";
 import { useLookupStore } from "@/app/services/lookupService";
+import {
+  createTransaction,
+  validateVehicleKmReading,
+  type Transaction,
+  type DispenseFormData as TxDispenseFormData,
+} from "@/app/services/transactionService";
+import { DateTimeField } from "@/components/common/DateTimeField";
 import { Dropdown } from "@/components/common/Dropdown";
 import { StepIndicator } from "@/components/common/StepIndicator";
 import { SuccessModal } from "@/components/common/SuccessModal";
 import { WizardHeader } from "@/components/common/WizardHeader";
-import {
-  DISPATCH_OPTIONS,
-  DISPENSED_FROM_OPTIONS,
-  DispenseData,
-  dispenseService,
-  FUEL_OPTIONS,
-  PURPOSE_OPTIONS,
-} from "@/services/dispenseService";
+import { userAuthStore } from "@/stores/userAuthStore";
 import { Colors } from "@/theme/colors";
 import { BorderRadius, Spacing } from "@/theme/spacing";
 import { Typography } from "@/theme/typography";
 import { Validators } from "@/utils/validation";
+import { Timestamp, doc, getDoc, setDoc } from "@firebase/firestore";
+
+const STOCK_TRANSFER_LABEL = "Stock Transfer";
+const STOCK_TRANSFER_WORK_DESCRIPTION_ID = "stock-transfer";
+const STOCK_TRANSFER_PRODUCT_TYPE_ID = "stock-transfer";
+const buildStockTransferAreaId = (companyId: string) =>
+  `${companyId}_stock-transfer`;
 
 interface FormField {
   value: string;
@@ -37,26 +46,18 @@ interface FormField {
 }
 
 interface FormState {
-  companyName: FormField;
-  vatNumber: FormField;
   orderNumber: FormField;
-  purpose: FormField;
-  date: FormField;
-  vehicleType: FormField;
-  dispenseFrom: FormField;
+  dispenseFrom: FormField; // 'storage_unit' | 'transfer_unit'
+  unitId: FormField;
+  dispatchTo: FormField; // 'usage_vehicle' | 'transfer_unit'
+  purpose: FormField; // 'business' | 'private'
+  vehicleId: FormField; // real vehicle OR destination transfer unit id
+  driverId: FormField;
   kmHrReading: FormField;
-  storageUnit: FormField;
-  transferUnitFrom: FormField;
-  transferUnitTo: FormField;
-  fuelType: FormField;
-  dispatchTo: FormField;
-  openingBalance: FormField;
-  vehicleReg: FormField;
-  driver: FormField;
-  dispense: FormField;
-  reason1Area: FormField;
-  reason2Description: FormField;
-  reason3Produce: FormField;
+  quantity: FormField;
+  reason1AreaId: FormField;
+  reason2WorkDescriptionId: FormField;
+  reason3ProduceId: FormField;
   notes: FormField;
 }
 
@@ -67,32 +68,38 @@ const createInitialField = (value = ""): FormField => ({
 });
 
 const initialFormState: FormState = {
-  companyName: createInitialField(),
-  vatNumber: createInitialField(),
   orderNumber: createInitialField(),
-  purpose: createInitialField(),
-  date: createInitialField(new Date().toISOString().split("T")[0]),
-  vehicleType: createInitialField(),
-  dispenseFrom: createInitialField(),
+  dispenseFrom: createInitialField("storage_unit"),
+  unitId: createInitialField(),
+  dispatchTo: createInitialField("usage_vehicle"),
+  purpose: createInitialField("business"),
+  vehicleId: createInitialField(),
+  driverId: createInitialField(),
   kmHrReading: createInitialField(),
-  storageUnit: createInitialField(),
-  transferUnitFrom: createInitialField(),
-  transferUnitTo: createInitialField(),
-  fuelType: createInitialField(),
-  dispatchTo: createInitialField(),
-  openingBalance: createInitialField(),
-  vehicleReg: createInitialField(),
-  driver: createInitialField(),
-  dispense: createInitialField(),
-  reason1Area: createInitialField(),
-  reason2Description: createInitialField(),
-  reason3Produce: createInitialField(),
+  quantity: createInitialField(),
+  reason1AreaId: createInitialField(),
+  reason2WorkDescriptionId: createInitialField(),
+  reason3ProduceId: createInitialField(),
   notes: createInitialField(),
 };
 
+interface UnitInfo {
+  name: string;
+  currentBalance: number;
+  currentPrice: number;
+  tankSize?: number;
+  fuelType?: string;
+}
+
+interface VehicleInfo {
+  registration: string;
+  vehicleType: string;
+  currentKmReading: number;
+}
+
 interface NewDispenseScreenProps {
   onBack?: () => void;
-  onSuccess?: (data: DispenseData) => void;
+  onSuccess?: (transactionId: string | string[]) => void;
 }
 
 const STEP_TITLES = [
@@ -100,6 +107,11 @@ const STEP_TITLES = [
   "Vehicle Details",
   "Work Information",
   "Dispense Details",
+];
+
+const PURPOSE_OPTIONS = [
+  { label: "Business", value: "business" },
+  { label: "Private", value: "private" },
 ];
 
 export function NewDispenseScreen({
@@ -110,7 +122,13 @@ export function NewDispenseScreen({
   const [currentStep, setCurrentStep] = useState(1);
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [showSuccessModal, setShowSuccessModal] = useState(false);
-  const [savedData, setSavedData] = useState<DispenseData | null>(null);
+  const [savedTransactionId, setSavedTransactionId] = useState<
+    string | string[] | null
+  >(null);
+  const [dispenseDate, setDispenseDate] = useState<Date>(new Date());
+
+  const companyId = userAuthStore((s) => s.companyId);
+  const userId = userAuthStore((s) => s.uid);
 
   const vehicles = useLookupStore((s) => s.vehicles);
   const drivers = useLookupStore((s) => s.drivers);
@@ -124,35 +142,388 @@ export function NewDispenseScreen({
   const isDispenseFromTransfer = form.dispenseFrom.value === "transfer_unit";
   const isDispatchToTransferUnit = form.dispatchTo.value === "transfer_unit";
   const isDispatchToUsageVehicle = form.dispatchTo.value === "usage_vehicle";
-  const showVehicleFields = isDispenseFromStorage && isDispatchToUsageVehicle;
-  const showTransferUnitTo = isDispenseFromStorage && isDispatchToTransferUnit;
+  const isStockTransferDispense =
+    isDispenseFromStorage && isDispatchToTransferUnit;
 
+  // ── Stock Transfer sentinel lookups ────────────────────────────────────
+  const stockTransferAreaId = useMemo(() => {
+    const existing = areas.find(
+      (a) => a.name.trim().toLowerCase() === STOCK_TRANSFER_LABEL.toLowerCase(),
+    );
+    return existing?.id || buildStockTransferAreaId(companyId ?? "");
+  }, [areas, companyId]);
+
+  const stockTransferWorkDescriptionId = useMemo(() => {
+    const existing = workDescriptions.find(
+      (w) => w.name.trim().toLowerCase() === STOCK_TRANSFER_LABEL.toLowerCase(),
+    );
+    return existing?.id || STOCK_TRANSFER_WORK_DESCRIPTION_ID;
+  }, [workDescriptions]);
+
+  const stockTransferProductTypeId = useMemo(() => {
+    const existing = productTypes.find(
+      (p) => p.name.trim().toLowerCase() === STOCK_TRANSFER_LABEL.toLowerCase(),
+    );
+    return existing?.id || STOCK_TRANSFER_PRODUCT_TYPE_ID;
+  }, [productTypes]);
+
+  // Areas is a real Firestore-backed lookup — safe to append a synthetic
+  // entry here since we seed the matching doc in the effect below.
+  const areasWithStockTransfer = useMemo(() => {
+    const exists = areas.some(
+      (a) =>
+        a.id === stockTransferAreaId ||
+        a.name.trim().toLowerCase() === STOCK_TRANSFER_LABEL.toLowerCase(),
+    );
+    return exists
+      ? areas
+      : [...areas, { id: stockTransferAreaId, name: STOCK_TRANSFER_LABEL }];
+  }, [areas, stockTransferAreaId]);
+
+  // workDescriptions/productTypes come from the company profile's string
+  // arrays, not a real per-item collection — so this is a display-only
+  // synthetic entry, never persisted.
+  const workDescriptionsWithStockTransfer = useMemo(() => {
+    const exists = workDescriptions.some(
+      (w) =>
+        w.id === stockTransferWorkDescriptionId ||
+        w.name.trim().toLowerCase() === STOCK_TRANSFER_LABEL.toLowerCase(),
+    );
+    return exists
+      ? workDescriptions
+      : [
+          ...workDescriptions,
+          { id: stockTransferWorkDescriptionId, name: STOCK_TRANSFER_LABEL },
+        ];
+  }, [workDescriptions, stockTransferWorkDescriptionId]);
+
+  const productTypesWithStockTransfer = useMemo(() => {
+    const exists = productTypes.some(
+      (p) =>
+        p.id === stockTransferProductTypeId ||
+        p.name.trim().toLowerCase() === STOCK_TRANSFER_LABEL.toLowerCase(),
+    );
+    return exists
+      ? productTypes
+      : [
+          ...productTypes,
+          { id: stockTransferProductTypeId, name: STOCK_TRANSFER_LABEL },
+        ];
+  }, [productTypes, stockTransferProductTypeId]);
+
+  const didEnsureAreaRef = useRef(false);
+
+  // Seed the "Stock Transfer" area doc once, only when actually needed —
+  // mirrors web's ensureLookups, but only for the collection RN genuinely
+  // reads (areas). workDescriptions/productTypes are intentionally left
+  // untouched — see note above.
+  useEffect(() => {
+    if (!isStockTransferDispense || didEnsureAreaRef.current || !companyId) {
+      return;
+    }
+    didEnsureAreaRef.current = true;
+
+    const shouldSeedArea = !areas.some(
+      (a) => a.name.trim().toLowerCase() === STOCK_TRANSFER_LABEL.toLowerCase(),
+    );
+    if (!shouldSeedArea) return;
+
+    const seedArea = async () => {
+      try {
+        const ref = doc(db, "areas", stockTransferAreaId);
+        const snap = await getDoc(ref);
+        if (!snap.exists()) {
+          const now = Timestamp.now();
+          await setDoc(ref, {
+            companyId,
+            name: STOCK_TRANSFER_LABEL,
+            nameLower: STOCK_TRANSFER_LABEL.toLowerCase(),
+            size: 0,
+            unit: "",
+            usage: 0,
+            isActive: true,
+            createdAt: now,
+            updatedAt: now,
+          });
+        }
+      } catch (err) {
+        console.error("Failed to seed Stock Transfer area:", err);
+      }
+    };
+
+    void seedArea();
+  }, [isStockTransferDispense, areas, companyId, stockTransferAreaId]);
+
+  // Auto-default reason fields when this becomes a stock-transfer dispense
+  useEffect(() => {
+    if (!isStockTransferDispense) return;
+
+    setForm((prev) => ({
+      ...prev,
+      reason1AreaId: {
+        ...prev.reason1AreaId,
+        value: stockTransferAreaId,
+        error: "",
+      },
+      reason2WorkDescriptionId: {
+        ...prev.reason2WorkDescriptionId,
+        value: stockTransferWorkDescriptionId,
+        error: "",
+      },
+      reason3ProduceId: {
+        ...prev.reason3ProduceId,
+        value: stockTransferProductTypeId,
+        error: "",
+      },
+    }));
+  }, [
+    isStockTransferDispense,
+    stockTransferAreaId,
+    stockTransferWorkDescriptionId,
+    stockTransferProductTypeId,
+  ]);
+
+  // ── Unit selection ──────────────────────────────────────────────────────
+  const unitOptions = isDispenseFromStorage ? storageUnits : transferUnits;
+
+  const [selectedUnit, setSelectedUnit] = useState<UnitInfo | null>(null);
+
+  useEffect(() => {
+    const unitId = form.unitId.value;
+    if (!unitId) {
+      setSelectedUnit(null);
+      return;
+    }
+
+    let cancelled = false;
+
+    const fetchUnit = async () => {
+      try {
+        const unitDoc = await getDoc(doc(db, "units", unitId));
+        if (cancelled) return;
+        if (unitDoc.exists()) {
+          const data = unitDoc.data();
+          setSelectedUnit({
+            name: data.name || "",
+            currentBalance: data.currentBalance ?? 0,
+            currentPrice: data.currentPrice ?? 0,
+            tankSize: data.tankSize,
+            fuelType: data.fuelType,
+          });
+        } else {
+          setSelectedUnit(null);
+        }
+      } catch (err) {
+        console.error("Failed to fetch unit balance:", err);
+        setSelectedUnit(null);
+      }
+    };
+
+    fetchUnit();
+    return () => {
+      cancelled = true;
+    };
+  }, [form.unitId.value]);
+
+  // ── Destination transfer unit (dispatchTo === transfer_unit) ──────────
+  const destinationUnitOptions = useMemo(
+    () => transferUnits.filter((u) => u.id !== form.unitId.value),
+    [transferUnits, form.unitId.value],
+  );
+
+  const [destinationUnit, setDestinationUnit] = useState<UnitInfo | null>(null);
+
+  useEffect(() => {
+    if (!isDispatchToTransferUnit) {
+      setDestinationUnit(null);
+      return;
+    }
+    const destId = form.vehicleId.value;
+    if (!destId) {
+      setDestinationUnit(null);
+      return;
+    }
+
+    let cancelled = false;
+
+    const fetchDestination = async () => {
+      try {
+        const unitDoc = await getDoc(doc(db, "units", destId));
+        if (cancelled) return;
+        if (unitDoc.exists()) {
+          const data = unitDoc.data();
+          setDestinationUnit({
+            name: data.name || "",
+            currentBalance: data.currentBalance ?? 0,
+            currentPrice: data.currentPrice ?? 0,
+            tankSize: data.tankSize,
+            fuelType: data.fuelType,
+          });
+        } else {
+          setDestinationUnit(null);
+        }
+      } catch (err) {
+        console.error("Failed to fetch destination unit:", err);
+        setDestinationUnit(null);
+      }
+    };
+
+    fetchDestination();
+    return () => {
+      cancelled = true;
+    };
+  }, [isDispatchToTransferUnit, form.vehicleId.value]);
+
+  // ── Vehicle selection (dispatchTo === usage_vehicle) ───────────────────
+  const [selectedVehicle, setSelectedVehicle] = useState<VehicleInfo | null>(
+    null,
+  );
+  const userTouchedKmRef = useRef(false);
+  const prevVehicleIdRef = useRef<string>("");
+
+  useEffect(() => {
+    if (!isDispatchToUsageVehicle) {
+      setSelectedVehicle(null);
+      return;
+    }
+    const vehicleId = form.vehicleId.value;
+    if (!vehicleId) {
+      setSelectedVehicle(null);
+      return;
+    }
+
+    let cancelled = false;
+
+    const fetchVehicle = async () => {
+      try {
+        const vehicleDoc = await getDoc(doc(db, "vehicles", vehicleId));
+        if (cancelled) return;
+        if (vehicleDoc.exists()) {
+          const data = vehicleDoc.data();
+          const info: VehicleInfo = {
+            registration: data.vehicleNumber || "",
+            vehicleType: data.vehicleType || "",
+            currentKmReading: data.currentKmReading ?? 0,
+          };
+          setSelectedVehicle(info);
+
+          const vehicleChanged = prevVehicleIdRef.current !== vehicleId;
+          if (vehicleChanged) {
+            prevVehicleIdRef.current = vehicleId;
+            userTouchedKmRef.current = false;
+          }
+
+          if (!userTouchedKmRef.current) {
+            updateField("kmHrReading", String(info.currentKmReading));
+          }
+        } else {
+          setSelectedVehicle(null);
+        }
+      } catch (err) {
+        console.error("Failed to fetch vehicle:", err);
+        setSelectedVehicle(null);
+      }
+    };
+
+    fetchVehicle();
+    return () => {
+      cancelled = true;
+    };
+  }, [isDispatchToUsageVehicle, form.vehicleId.value]);
+
+  // ── Validation warnings ─────────────────────────────────────────────────
+  const [warnings, setWarnings] = useState<string[]>([]);
+
+  useEffect(() => {
+    const quantity = parseFloat(form.quantity.value);
+    const newWarnings: string[] = [];
+
+    if (selectedUnit && quantity > 0) {
+      if (quantity > selectedUnit.currentBalance) {
+        newWarnings.push(
+          `Insufficient fuel. Available: ${selectedUnit.currentBalance}L, Requested: ${quantity}L`,
+        );
+      } else if (quantity > selectedUnit.currentBalance * 0.8) {
+        newWarnings.push(
+          "This dispatch will use more than 80% of available fuel",
+        );
+      }
+    }
+
+    if (isDispatchToTransferUnit && destinationUnit && quantity > 0) {
+      const projected = destinationUnit.currentBalance + quantity;
+      if (destinationUnit.tankSize) {
+        const available =
+          destinationUnit.tankSize - destinationUnit.currentBalance;
+        if (projected > destinationUnit.tankSize) {
+          newWarnings.push(
+            `Tank capacity exceeded! Tank size: ${destinationUnit.tankSize}L, Current: ${destinationUnit.currentBalance}L, Available capacity: ${available}L`,
+          );
+        } else if (projected > destinationUnit.tankSize * 0.9) {
+          newWarnings.push(
+            `This transfer will fill the destination unit to ${((projected / destinationUnit.tankSize) * 100).toFixed(1)}% capacity`,
+          );
+        }
+      }
+    }
+
+    setWarnings(newWarnings);
+  }, [
+    form.quantity.value,
+    selectedUnit,
+    isDispatchToTransferUnit,
+    destinationUnit,
+  ]);
+
+  // ── Field helpers ───────────────────────────────────────────────────────
   const updateField = (fieldName: keyof FormState, value: string) => {
     setForm((prev) => {
-      const newForm = {
+      const newForm: FormState = {
         ...prev,
-        [fieldName]: {
-          ...prev[fieldName],
-          value,
-          touched: true,
-          error: "",
-        },
+        [fieldName]: { ...prev[fieldName], value, touched: true, error: "" },
       };
 
       if (fieldName === "dispenseFrom") {
-        newForm.storageUnit = createInitialField();
-        newForm.transferUnitFrom = createInitialField();
-        newForm.transferUnitTo = createInitialField();
+        newForm.unitId = createInitialField();
+        newForm.vehicleId = createInitialField();
+        newForm.driverId = createInitialField();
         newForm.kmHrReading = createInitialField();
-        newForm.vehicleReg = createInitialField();
-        newForm.driver = createInitialField();
       }
 
       if (fieldName === "dispatchTo") {
+        newForm.vehicleId = createInitialField();
+        newForm.driverId = createInitialField();
         newForm.kmHrReading = createInitialField();
-        newForm.vehicleReg = createInitialField();
-        newForm.driver = createInitialField();
-        newForm.transferUnitTo = createInitialField();
+        userTouchedKmRef.current = false;
+      }
+
+      return newForm;
+    });
+  };
+
+  const updateFieldAndValidate = (
+    fieldName: keyof FormState,
+    value: string,
+  ) => {
+    setForm((prev) => {
+      const error = validateField(fieldName, value); // validate the NEW value directly
+      const newForm: FormState = {
+        ...prev,
+        [fieldName]: { value, error, touched: true },
+      };
+
+      if (fieldName === "dispenseFrom") {
+        newForm.unitId = createInitialField();
+        newForm.vehicleId = createInitialField();
+        newForm.driverId = createInitialField();
+        newForm.kmHrReading = createInitialField();
+      }
+
+      if (fieldName === "dispatchTo") {
+        newForm.vehicleId = createInitialField();
+        newForm.driverId = createInitialField();
+        newForm.kmHrReading = createInitialField();
+        userTouchedKmRef.current = false;
       }
 
       return newForm;
@@ -161,46 +532,40 @@ export function NewDispenseScreen({
 
   const validateField = (fieldName: keyof FormState, value: string): string => {
     switch (fieldName) {
-      case "dispenseFrom":
-        return Validators.required(value, "Dispense From").error || "";
-      case "storageUnit":
-        if (!isDispenseFromStorage) return "";
-        return Validators.required(value, "Storage Unit").error || "";
-      case "transferUnitFrom":
-        if (!isDispenseFromTransfer) return "";
-        return Validators.required(value, "Transfer Unit From").error || "";
-      case "transferUnitTo":
-        if (!isDispenseFromTransfer && !showTransferUnitTo) return "";
-        return Validators.required(value, "Transfer Unit To").error || "";
-      case "fuelType":
-        return Validators.required(value, "Fuel Type").error || "";
+      case "unitId":
+        return (
+          Validators.required(
+            value,
+            isDispenseFromStorage ? "Storage Unit" : "Transfer Unit",
+          ).error || ""
+        );
       case "dispatchTo":
         return Validators.required(value, "Dispatch To").error || "";
-      case "vehicleReg":
-        if (!showVehicleFields) return "";
-        return Validators.required(value, "Vehicle").error || "";
+      case "vehicleId":
+        return (
+          Validators.required(
+            value,
+            isDispatchToTransferUnit ? "Transfer Unit" : "Vehicle",
+          ).error || ""
+        );
+      case "driverId":
+        if (!isDispatchToUsageVehicle) return "";
+        return Validators.required(value, "Driver").error || "";
       case "kmHrReading":
-        if (!showVehicleFields) return "";
+        if (!isDispatchToUsageVehicle) return "";
         if (!Validators.required(value, "KM/HR Reading").isValid)
           return "KM/HR Reading is required";
         return Validators.isPositiveNumber(value, "KM/HR Reading").error || "";
-      case "driver":
-        if (!showVehicleFields) return "";
-        return Validators.required(value, "Driver").error || "";
-      case "reason1Area":
-        return Validators.required(value, "Farm Area").error || "";
-      case "reason2Description":
+      case "quantity":
+        if (!Validators.required(value, "Litres").isValid)
+          return "Litres is required";
+        return Validators.isPositiveNumber(value, "Litres").error || "";
+      case "reason1AreaId":
+        return Validators.required(value, "Area").error || "";
+      case "reason2WorkDescriptionId":
         return Validators.required(value, "Work Description").error || "";
-      case "reason3Produce":
-        return Validators.required(value, "Crop").error || "";
-      case "dispense":
-        if (!Validators.required(value, "Liters").isValid)
-          return "Liters is required";
-        return Validators.isPositiveNumber(value, "Liters").error || "";
-      case "date":
-        if (!Validators.required(value, "Date").isValid)
-          return "Date is required";
-        return Validators.isValidDate(value, "Date").error || "";
+      case "reason3ProduceId":
+        return Validators.required(value, "Produce").error || "";
       default:
         return "";
     }
@@ -210,11 +575,7 @@ export function NewDispenseScreen({
     const error = validateField(fieldName, form[fieldName].value);
     setForm((prev) => ({
       ...prev,
-      [fieldName]: {
-        ...prev[fieldName],
-        error,
-        touched: true,
-      },
+      [fieldName]: { ...prev[fieldName], error, touched: true },
     }));
   };
 
@@ -223,23 +584,23 @@ export function NewDispenseScreen({
 
     switch (currentStep) {
       case 1:
-        fieldsToValidate = ["dispenseFrom", "fuelType", "dispatchTo"];
-        if (isDispenseFromStorage) fieldsToValidate.push("storageUnit");
-        if (isDispenseFromTransfer) {
-          fieldsToValidate.push("transferUnitFrom", "transferUnitTo");
-        }
-        if (showTransferUnitTo) fieldsToValidate.push("transferUnitTo");
+        fieldsToValidate = ["unitId", "dispatchTo"];
+        if (isDispatchToTransferUnit) fieldsToValidate.push("vehicleId");
         break;
       case 2:
-        if (showVehicleFields) {
-          fieldsToValidate = ["vehicleReg", "kmHrReading", "driver"];
+        if (isDispatchToUsageVehicle) {
+          fieldsToValidate = ["vehicleId", "kmHrReading", "driverId"];
         }
         break;
       case 3:
-        fieldsToValidate = ["reason1Area", "reason2Description", "reason3Produce"];
+        fieldsToValidate = [
+          "reason1AreaId",
+          "reason2WorkDescriptionId",
+          "reason3ProduceId",
+        ];
         break;
       case 4:
-        fieldsToValidate = ["dispense", "date"];
+        fieldsToValidate = ["quantity"];
         break;
     }
 
@@ -248,11 +609,7 @@ export function NewDispenseScreen({
 
     fieldsToValidate.forEach((fieldName) => {
       const error = validateField(fieldName, form[fieldName].value);
-      newForm[fieldName] = {
-        ...newForm[fieldName],
-        error,
-        touched: true,
-      };
+      newForm[fieldName] = { ...newForm[fieldName], error, touched: true };
       if (error) isValid = false;
     });
 
@@ -261,10 +618,8 @@ export function NewDispenseScreen({
   };
 
   const handleNext = () => {
-    if (validateCurrentStep()) {
-      if (currentStep < 4) {
-        setCurrentStep(currentStep + 1);
-      }
+    if (validateCurrentStep() && currentStep < 4) {
+      setCurrentStep(currentStep + 1);
     }
   };
 
@@ -277,44 +632,132 @@ export function NewDispenseScreen({
   };
 
   const handleSubmit = async () => {
-    if (!validateCurrentStep()) {
+    if (!validateCurrentStep()) return;
+
+    if (!companyId) {
+      Alert.alert("Error", "No company selected.");
       return;
+    }
+    if (!userId) {
+      Alert.alert("Error", "Could not determine the current user.");
+      return;
+    }
+
+    const quantity = parseFloat(form.quantity.value) || 0;
+    const submitTime = new Date().toTimeString().slice(0, 5);
+
+    if (selectedUnit && quantity > selectedUnit.currentBalance) {
+      Alert.alert(
+        "Insufficient Fuel",
+        `Available: ${selectedUnit.currentBalance}L, Requested: ${quantity}L`,
+      );
+      return;
+    }
+
+    if (isDispatchToTransferUnit && destinationUnit?.tankSize) {
+      const projected = destinationUnit.currentBalance + quantity;
+      if (projected > destinationUnit.tankSize) {
+        Alert.alert(
+          "Tank Capacity Exceeded",
+          `Tank size: ${destinationUnit.tankSize}L, Current: ${destinationUnit.currentBalance}L, Requested: ${quantity}L`,
+        );
+        return;
+      }
     }
 
     setIsSubmitting(true);
 
     try {
-      const result = await dispenseService.saveDispense({
-        companyName: form.companyName.value,
-        vatNumber: form.vatNumber.value,
-        orderNumber: form.orderNumber.value,
-        purpose: form.purpose.value,
-        date: form.date.value,
-        vehicleType: form.vehicleType.value,
-        dispenseFrom: form.dispenseFrom.value,
-        kmHrReading: showVehicleFields ? parseFloat(form.kmHrReading.value) : undefined,
-        storageUnit: isDispenseFromStorage ? form.storageUnit.value : undefined,
-        transferUnitFrom: isDispenseFromTransfer ? form.transferUnitFrom.value : undefined,
-        transferUnitTo: (isDispenseFromTransfer || showTransferUnitTo) ? form.transferUnitTo.value : undefined,
-        fuelType: form.fuelType.value,
-        dispatchTo: form.dispatchTo.value,
-        openingBalance: parseFloat(form.openingBalance.value) || 0,
-        vehicleReg: showVehicleFields ? form.vehicleReg.value : undefined,
-        driver: showVehicleFields ? form.driver.value : undefined,
-        dispense: parseFloat(form.dispense.value),
-        reason1Area: form.reason1Area.value,
-        reason2Description: form.reason2Description.value,
-        reason3Produce: form.reason3Produce.value,
-      });
+      const kmReading = isDispatchToUsageVehicle
+        ? parseFloat(form.kmHrReading.value) || 0
+        : undefined;
 
-      if (result.success && result.data) {
-        setSavedData(result.data);
-        setShowSuccessModal(true);
-      } else {
-        Alert.alert("Error", result.error || "Failed to save dispense.");
+      if (isDispatchToUsageVehicle && form.vehicleId.value) {
+        await validateVehicleKmReading({
+          companyId,
+          vehicleId: form.vehicleId.value,
+          txDate: dispenseDate,
+          txTime: submitTime,
+          kmReading: kmReading ?? 0,
+        });
       }
+
+      const selectedAreaName =
+        areasWithStockTransfer.find((a) => a.id === form.reason1AreaId.value)
+          ?.name || "";
+      const selectedWorkDescriptionName =
+        workDescriptionsWithStockTransfer.find(
+          (w) => w.id === form.reason2WorkDescriptionId.value,
+        )?.name || "";
+      const selectedProductTypeName =
+        productTypesWithStockTransfer.find(
+          (p) => p.id === form.reason3ProduceId.value,
+        )?.name || "";
+
+      const dispenseData: TxDispenseFormData = {
+        type: "dispatch",
+        date: dispenseDate,
+        time: submitTime,
+        unitId: form.unitId.value,
+        quantity,
+        orderNumber: form.orderNumber.value || undefined,
+        vehicleId: form.vehicleId.value,
+        driverId: isDispatchToUsageVehicle
+          ? form.driverId.value || undefined
+          : undefined,
+        kmHrReading: kmReading,
+        purpose: form.purpose.value as "business" | "private",
+        reason1Area: selectedAreaName,
+        reason2WorkDescription: selectedWorkDescriptionName,
+        reason3Produce: selectedProductTypeName,
+        reason1AreaId: form.reason1AreaId.value,
+        reason2WorkDescriptionId: form.reason2WorkDescriptionId.value,
+        reason3ProduceId: form.reason3ProduceId.value,
+      };
+
+      const transactionResult = await createTransaction(
+        companyId,
+        dispenseData,
+        userId,
+      );
+
+      const firstTransactionId = Array.isArray(transactionResult)
+        ? transactionResult[0]
+        : transactionResult;
+
+      // Record history off the actual written transaction, not a
+      // recomputed copy — avoids drift with FIFO price/balances.
+      try {
+        const txSnap = await getDoc(
+          doc(db, "transactions", firstTransactionId),
+        );
+        if (txSnap.exists()) {
+          const transaction = {
+            ...txSnap.data(),
+            transactionId: txSnap.id,
+          } as Transaction;
+
+          await recordTransactionHistory({
+            companyId,
+            transaction,
+            transactionId: firstTransactionId,
+            transactionIds: Array.isArray(transactionResult)
+              ? transactionResult
+              : undefined,
+            userId,
+          });
+        }
+      } catch (historyError) {
+        console.error("Failed to record dispense history:", historyError);
+      }
+
+      setSavedTransactionId(transactionResult);
+      setShowSuccessModal(true);
     } catch (error) {
-      Alert.alert("Error", "An unexpected error occurred.");
+      Alert.alert(
+        "Error",
+        error instanceof Error ? error.message : "Failed to save dispense.",
+      );
     } finally {
       setIsSubmitting(false);
     }
@@ -324,145 +767,162 @@ export function NewDispenseScreen({
     setShowSuccessModal(false);
     setForm(initialFormState);
     setCurrentStep(1);
-    if (savedData) {
-      onSuccess?.(savedData);
+    setSelectedUnit(null);
+    setDestinationUnit(null);
+    setSelectedVehicle(null);
+    userTouchedKmRef.current = false;
+    prevVehicleIdRef.current = "";
+    didEnsureAreaRef.current = false;
+    if (savedTransactionId) {
+      onSuccess?.(savedTransactionId);
     }
-    setSavedData(null);
+    setSavedTransactionId(null);
   };
 
+  // ── Steps ────────────────────────────────────────────────────────────────
   const renderStep1 = () => (
     <View style={styles.stepContent}>
       <Dropdown
         label="Dispense From"
         value={form.dispenseFrom.value}
-        options={DISPENSED_FROM_OPTIONS}
-        onSelect={(value) => {
-          updateField("dispenseFrom", value);
-          handleBlur("dispenseFrom");
-        }}
-        error={form.dispenseFrom.touched ? form.dispenseFrom.error : ""}
+        options={[
+          { label: "Storage Unit", value: "storage_unit" },
+          { label: "Transfer Unit", value: "transfer_unit" },
+        ]}
+        onSelect={(value) => updateFieldAndValidate("dispenseFrom", value)}
         icon="layers-outline"
       />
 
-      {isDispenseFromStorage && (
-        <>
-          <Dropdown
-            label="Storage Unit"
-            value={form.storageUnit.value}
-            options={storageUnits.map((unit) => ({
-              label: unit.name,
-              value: unit.id,
-            }))}
-            onSelect={(value) => {
-              updateField("storageUnit", value);
-              handleBlur("storageUnit");
-            }}
-            error={form.storageUnit.touched ? form.storageUnit.error : ""}
-            icon="cube-outline"
-          />
-        </>
-      )}
-
-      {isDispenseFromTransfer && (
-        <>
-          <Dropdown
-            label="Transfer Unit From"
-            value={form.transferUnitFrom.value}
-            options={transferUnits.map((unit) => ({
-              label: unit.name,
-              value: unit.id,
-            }))}
-            onSelect={(value) => {
-              updateField("transferUnitFrom", value);
-              handleBlur("transferUnitFrom");
-            }}
-            error={form.transferUnitFrom.touched ? form.transferUnitFrom.error : ""}
-            icon="swap-horizontal-outline"
-          />
-
-          <Dropdown
-            label="Transfer Unit To"
-            value={form.transferUnitTo.value}
-            options={transferUnits.map((unit) => ({
-              label: unit.name,
-              value: unit.id,
-            }))}
-            onSelect={(value) => {
-              updateField("transferUnitTo", value);
-              handleBlur("transferUnitTo");
-            }}
-            error={form.transferUnitTo.touched ? form.transferUnitTo.error : ""}
-            icon="swap-horizontal-outline"
-          />
-        </>
-      )}
-
       <Dropdown
-        label="Fuel Type"
-        value={form.fuelType.value}
-        options={FUEL_OPTIONS}
+        label={isDispenseFromStorage ? "Storage Unit" : "Transfer Unit"}
+        value={form.unitId.value}
+        options={unitOptions.map((unit) => ({
+          label: unit.name,
+          value: unit.id,
+        }))}
         onSelect={(value) => {
-          updateField("fuelType", value);
-          handleBlur("fuelType");
+          updateFieldAndValidate("unitId", value);
         }}
-        error={form.fuelType.touched ? form.fuelType.error : ""}
-        icon="flame-outline"
+        error={form.unitId.touched ? form.unitId.error : ""}
+        icon="cube-outline"
       />
+
+      {selectedUnit && (
+        <View style={infoBoxStyles.container}>
+          <Text style={infoBoxStyles.text}>
+            Available:{" "}
+            <Text style={infoBoxStyles.bold}>
+              {selectedUnit.currentBalance}L
+            </Text>{" "}
+            at{" "}
+            <Text style={infoBoxStyles.bold}>
+              R{selectedUnit.currentPrice.toFixed(2)}/L
+            </Text>
+          </Text>
+          {selectedUnit.fuelType && (
+            <Text style={infoBoxStyles.textMuted}>
+              Fuel Type: {selectedUnit.fuelType}
+            </Text>
+          )}
+        </View>
+      )}
 
       <Dropdown
         label="Dispatch To"
         value={form.dispatchTo.value}
-        options={DISPATCH_OPTIONS}
+        options={
+          isDispenseFromStorage
+            ? [
+                { label: "Usage Vehicle", value: "usage_vehicle" },
+                { label: "Transfer Unit", value: "transfer_unit" },
+              ]
+            : [{ label: "Usage Vehicle", value: "usage_vehicle" }]
+        }
         onSelect={(value) => {
-          updateField("dispatchTo", value);
-          handleBlur("dispatchTo");
+          updateFieldAndValidate("dispatchTo", value);
         }}
         error={form.dispatchTo.touched ? form.dispatchTo.error : ""}
         icon="location-outline"
       />
 
-      {showTransferUnitTo && (
-        <Dropdown
-          label="Transfer Unit"
-          value={form.transferUnitTo.value}
-          options={transferUnits.map((unit) => ({
-            label: unit.name,
-            value: unit.id,
-          }))}
-          onSelect={(value) => {
-            updateField("transferUnitTo", value);
-            handleBlur("transferUnitTo");
-          }}
-          error={form.transferUnitTo.touched ? form.transferUnitTo.error : ""}
-          icon="swap-horizontal-outline"
-        />
+      {isDispatchToTransferUnit && (
+        <>
+          {console.log("destinationUnitOptions:", destinationUnitOptions)}
+          <Dropdown
+            label="Transfer Unit (Destination)"
+            value={form.vehicleId.value}
+            options={destinationUnitOptions.map((unit) => ({
+              label: unit.name,
+              value: unit.id,
+            }))}
+            onSelect={(value) => {
+              updateFieldAndValidate("vehicleId", value);
+            }}
+            error={form.vehicleId.touched ? form.vehicleId.error : ""}
+            icon="swap-horizontal-outline"
+          />
+
+          {destinationUnit && (
+            <View style={infoBoxStyles.container}>
+              <Text style={infoBoxStyles.text}>
+                Current:{" "}
+                <Text style={infoBoxStyles.bold}>
+                  {destinationUnit.currentBalance}L
+                </Text>
+              </Text>
+              {destinationUnit.tankSize ? (
+                <Text style={infoBoxStyles.textMuted}>
+                  Tank Size: {destinationUnit.tankSize}L
+                </Text>
+              ) : null}
+            </View>
+          )}
+        </>
       )}
+
+      <FormInput
+        label="Order Number"
+        value={form.orderNumber.value}
+        onChangeText={(text) => updateField("orderNumber", text)}
+        onBlur={() => {}}
+        placeholder="Enter order number"
+        icon="receipt-outline"
+        optional
+      />
     </View>
   );
 
   const renderStep2 = () => (
     <View style={styles.stepContent}>
-      {showVehicleFields ? (
+      {isDispatchToUsageVehicle ? (
         <>
           <Dropdown
-            label="Choose Vehicle"
-            value={form.vehicleReg.value}
+            label="Vehicle"
+            value={form.vehicleId.value}
             options={vehicles.map((vehicle) => ({
               label: vehicle.name,
               value: vehicle.id,
             }))}
             onSelect={(value) => {
-              updateField("vehicleReg", value);
-              handleBlur("vehicleReg");
+              updateFieldAndValidate("vehicleId", value);
             }}
-            error={form.vehicleReg.touched ? form.vehicleReg.error : ""}
+            error={form.vehicleId.touched ? form.vehicleId.error : ""}
             icon="car-outline"
           />
 
+          {selectedVehicle && (
+            <Text style={infoBoxStyles.textMuted}>
+              Vehicle Type: {selectedVehicle.vehicleType}
+            </Text>
+          )}
+
           <FormInput
-            label="Current KM / Hours"
+            label="KM/HR Reading"
             value={form.kmHrReading.value}
-            onChangeText={(text) => updateField("kmHrReading", text)}
+            onChangeText={(text) => {
+              userTouchedKmRef.current = true;
+              updateField("kmHrReading", text);
+            }}
             onBlur={() => handleBlur("kmHrReading")}
             error={form.kmHrReading.touched ? form.kmHrReading.error : ""}
             placeholder="Enter KM / Hours"
@@ -471,25 +931,28 @@ export function NewDispenseScreen({
           />
 
           <Dropdown
-            label="Choose User / Driver"
-            value={form.driver.value}
+            label="Driver"
+            value={form.driverId.value}
             options={drivers.map((driver) => ({
               label: driver.name,
               value: driver.id,
             }))}
             onSelect={(value) => {
-              updateField("driver", value);
-              handleBlur("driver");
+              updateFieldAndValidate("driverId", value);
             }}
-            error={form.driver.touched ? form.driver.error : ""}
+            error={form.driverId.touched ? form.driverId.error : ""}
             icon="person-outline"
           />
         </>
       ) : (
         <View style={styles.infoCard}>
-          <Ionicons name="information-circle-outline" size={24} color={Colors.primary} />
+          <Ionicons
+            name="information-circle-outline"
+            size={24}
+            color={Colors.primary}
+          />
           <Text style={styles.infoText}>
-            Vehicle details are not required for this dispense type.
+            Vehicle details are not required for a stock transfer.
           </Text>
         </View>
       )}
@@ -499,85 +962,104 @@ export function NewDispenseScreen({
   const renderStep3 = () => (
     <View style={styles.stepContent}>
       <Dropdown
-        label="Farm Area"
-        value={form.reason1Area.value}
-        options={areas.map((area) => ({
+        label="Area"
+        value={form.reason1AreaId.value}
+        options={areasWithStockTransfer.map((area) => ({
           label: area.name,
           value: area.id,
         }))}
         onSelect={(value) => {
-          updateField("reason1Area", value);
-          handleBlur("reason1Area");
+          if (isStockTransferDispense) return;
+          updateFieldAndValidate("reason1AreaId", value);
         }}
-        error={form.reason1Area.touched ? form.reason1Area.error : ""}
+        error={form.reason1AreaId.touched ? form.reason1AreaId.error : ""}
         icon="map-outline"
       />
 
       <Dropdown
         label="Work Description"
-        value={form.reason2Description.value}
-        options={workDescriptions.map((work) => ({
-          label: work.name,
-          value: work.id,
+        value={form.reason2WorkDescriptionId.value}
+        options={workDescriptionsWithStockTransfer.map((w) => ({
+          label: w.name,
+          value: w.id,
         }))}
         onSelect={(value) => {
-          updateField("reason2Description", value);
-          handleBlur("reason2Description");
+          if (isStockTransferDispense) return;
+          updateFieldAndValidate("reason2WorkDescriptionId", value);
         }}
-        error={form.reason2Description.touched ? form.reason2Description.error : ""}
+        error={
+          form.reason2WorkDescriptionId.touched
+            ? form.reason2WorkDescriptionId.error
+            : ""
+        }
         icon="document-text-outline"
       />
 
       <Dropdown
-        label="Crop"
-        value={form.reason3Produce.value}
-        options={productTypes.map((product) => ({
-          label: product.name,
-          value: product.id,
+        label="Produce"
+        value={form.reason3ProduceId.value}
+        options={productTypesWithStockTransfer.map((p) => ({
+          label: p.name,
+          value: p.id,
         }))}
         onSelect={(value) => {
-          updateField("reason3Produce", value);
-          handleBlur("reason3Produce");
+          if (isStockTransferDispense) return;
+          updateFieldAndValidate("reason3ProduceId", value);
         }}
-        error={form.reason3Produce.touched ? form.reason3Produce.error : ""}
+        error={form.reason3ProduceId.touched ? form.reason3ProduceId.error : ""}
         icon="leaf-outline"
       />
+
+      {isStockTransferDispense && (
+        <Text style={infoBoxStyles.textMuted}>
+          Reasons are locked to "Stock Transfer" for this dispense type.
+        </Text>
+      )}
     </View>
   );
 
   const renderStep4 = () => (
     <View style={styles.stepContent}>
       <FormInput
-        label="Liters Dispensed"
-        value={form.dispense.value}
-        onChangeText={(text) => updateField("dispense", text)}
-        onBlur={() => handleBlur("dispense")}
-        error={form.dispense.touched ? form.dispense.error : ""}
-        placeholder="Enter Liters"
+        label="Litres Dispensed"
+        value={form.quantity.value}
+        onChangeText={(text) => updateField("quantity", text)}
+        onBlur={() => handleBlur("quantity")}
+        error={form.quantity.touched ? form.quantity.error : ""}
+        placeholder="Enter litres"
         icon="water-outline"
         keyboardType="numeric"
       />
 
-      <FormInput
-        label="Date & Time"
-        value={form.date.value}
-        onChangeText={(text) => updateField("date", text)}
-        onBlur={() => handleBlur("date")}
-        error={form.date.touched ? form.date.error : ""}
-        placeholder="YYYY-MM-DD"
-        icon="calendar-outline"
+      {warnings.length > 0 && (
+        <View style={warningStyles.container}>
+          {warnings.map((warning, index) => (
+            <View key={index} style={warningStyles.row}>
+              <Ionicons
+                name="warning-outline"
+                size={16}
+                color={Colors.status.error}
+              />
+              <Text style={warningStyles.text}>{warning}</Text>
+            </View>
+          ))}
+        </View>
+      )}
+
+      <Dropdown
+        label="Purpose"
+        value={form.purpose.value}
+        options={PURPOSE_OPTIONS}
+        onSelect={(value) => updateFieldAndValidate("purpose", value)}
+        icon="briefcase-outline"
       />
 
-      <FormInput
-        label="Notes"
-        value={form.notes.value}
-        onChangeText={(text) => updateField("notes", text)}
-        onBlur={() => {}}
-        error=""
-        placeholder="Enter any notes (optional)"
-        icon="create-outline"
-        optional
-        multiline
+      <DateTimeField
+        label="Date"
+        mode="date"
+        value={dispenseDate}
+        onChange={setDispenseDate}
+        icon="calendar-outline"
       />
     </View>
   );
@@ -625,7 +1107,10 @@ export function NewDispenseScreen({
             </TouchableOpacity>
           ) : (
             <TouchableOpacity
-              style={[styles.submitButton, isSubmitting && styles.buttonDisabled]}
+              style={[
+                styles.submitButton,
+                isSubmitting && styles.buttonDisabled,
+              ]}
               onPress={handleSubmit}
               disabled={isSubmitting}
             >
@@ -707,7 +1192,10 @@ function FormInput({
           />
         )}
         <TextInput
-          style={[inputStyles.textInput, multiline && inputStyles.textInputMultiline]}
+          style={[
+            inputStyles.textInput,
+            multiline && inputStyles.textInputMultiline,
+          ]}
           value={value}
           onChangeText={onChangeText}
           onFocus={() => setIsFocused(true)}
@@ -735,18 +1223,13 @@ function FormInput({
 }
 
 const inputStyles = StyleSheet.create({
-  container: {
-    marginBottom: Spacing.lg,
-  },
+  container: { marginBottom: Spacing.lg },
   labelRow: {
     flexDirection: "row",
     alignItems: "center",
     marginBottom: Spacing.xs,
   },
-  label: {
-    ...Typography.bodySemiBold,
-    color: Colors.text.primary,
-  },
+  label: { ...Typography.bodySemiBold, color: Colors.text.primary },
   optional: {
     ...Typography.caption,
     color: Colors.text.light,
@@ -762,21 +1245,14 @@ const inputStyles = StyleSheet.create({
     paddingHorizontal: Spacing.md,
     minHeight: 52,
   },
-  inputContainerFocused: {
-    borderColor: Colors.primary,
-    borderWidth: 2,
-  },
-  inputContainerError: {
-    borderColor: Colors.status.error,
-  },
+  inputContainerFocused: { borderColor: Colors.primary, borderWidth: 2 },
+  inputContainerError: { borderColor: Colors.status.error },
   inputContainerMultiline: {
     alignItems: "flex-start",
     minHeight: 100,
     paddingVertical: Spacing.sm,
   },
-  icon: {
-    marginRight: Spacing.sm,
-  },
+  icon: { marginRight: Spacing.sm },
   textInput: {
     flex: 1,
     ...Typography.body,
@@ -784,9 +1260,7 @@ const inputStyles = StyleSheet.create({
     paddingVertical: Spacing.md,
     outlineStyle: "none",
   } as any,
-  textInputMultiline: {
-    paddingTop: Spacing.xs,
-  },
+  textInputMultiline: { paddingTop: Spacing.xs },
   errorContainer: {
     flexDirection: "row",
     alignItems: "center",
@@ -800,21 +1274,46 @@ const inputStyles = StyleSheet.create({
   },
 });
 
-const styles = StyleSheet.create({
+const infoBoxStyles = StyleSheet.create({
   container: {
+    padding: Spacing.md,
+    backgroundColor: "#EBF5FF",
+    borderRadius: BorderRadius.md,
+    marginBottom: Spacing.lg,
+  },
+  text: { ...Typography.body, color: "#1E40AF" },
+  textMuted: {
+    ...Typography.caption,
+    color: "#2563EB",
+    marginTop: 2,
+    marginBottom: Spacing.md,
+  },
+  bold: { fontWeight: "700" },
+});
+
+const warningStyles = StyleSheet.create({
+  container: {
+    backgroundColor: "#FEF9C3",
+    borderColor: "#FDE68A",
+    borderWidth: 1,
+    borderRadius: BorderRadius.md,
+    padding: Spacing.sm,
+    marginBottom: Spacing.md,
+  },
+  row: { flexDirection: "row", alignItems: "flex-start", marginBottom: 4 },
+  text: {
+    ...Typography.caption,
+    color: "#92400E",
+    marginLeft: Spacing.xs,
     flex: 1,
-    backgroundColor: Colors.surface,
   },
-  keyboardView: {
-    flex: 1,
-  },
-  scrollView: {
-    flex: 1,
-  },
-  scrollContent: {
-    padding: Spacing.lg,
-    paddingBottom: Spacing.huge,
-  },
+});
+
+const styles = StyleSheet.create({
+  container: { flex: 1, backgroundColor: Colors.surface },
+  keyboardView: { flex: 1 },
+  scrollView: { flex: 1 },
+  scrollContent: { padding: Spacing.lg, paddingBottom: Spacing.huge },
   stepContent: {
     backgroundColor: Colors.white,
     borderRadius: BorderRadius.xl,
@@ -879,11 +1378,6 @@ const styles = StyleSheet.create({
     fontSize: 18,
     fontWeight: "600",
   },
-  buttonIconRight: {
-    position: "absolute",
-    right: Spacing.xl,
-  },
-  buttonDisabled: {
-    opacity: 0.6,
-  },
+  buttonIconRight: { position: "absolute", right: Spacing.xl },
+  buttonDisabled: { opacity: 0.6 },
 });
