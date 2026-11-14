@@ -146,7 +146,7 @@ export function DrawerMenu({
             <Text style={styles.footerText}>
               Fuel Rebate Solution Management
             </Text>
-            <Text style={styles.versionText}>Version 1.0.0</Text>
+            <Text style={styles.versionText}>Version 1.0.3</Text>
           </View>
         </View>
       </View>

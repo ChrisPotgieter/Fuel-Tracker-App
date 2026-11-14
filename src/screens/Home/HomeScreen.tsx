@@ -36,100 +36,6 @@ import { doc, getDoc, setDoc } from "firebase/firestore";
 
 const { width: SCREEN_WIDTH } = Dimensions.get("window");
 
-// ── Keep mock transactions for now (real fetch comes later) ──────────────────
-
-const MOCK_STORAGE_TRANSACTIONS: StorageTransaction[] = [
-  {
-    id: "1",
-    date: "09 Jun 2026, 08:30",
-    unitName: "Main Storage Tank",
-    type: "issue",
-    quantity: 150,
-    vehicle: "TRK-001",
-    closingBalance: 8500,
-    price: 24.5,
-    amount: 3675,
-  },
-  {
-    id: "2",
-    date: "08 Jun 2026, 14:15",
-    unitName: "Main Storage Tank",
-    type: "purchase",
-    quantity: 5000,
-    closingBalance: 8650,
-    price: 24.5,
-    amount: 122500,
-  },
-  {
-    id: "3",
-    date: "08 Jun 2026, 09:00",
-    unitName: "Secondary Tank",
-    type: "issue",
-    quantity: 200,
-    vehicle: "TRK-003",
-    closingBalance: 1200,
-    price: 24.5,
-    amount: 4900,
-  },
-  {
-    id: "4",
-    date: "07 Jun 2026, 16:45",
-    unitName: "Main Storage Tank",
-    type: "adjustment",
-    quantity: -50,
-    closingBalance: 3650,
-  },
-];
-
-const MOCK_TRANSFER_TRANSACTIONS: TransferTransaction[] = [
-  {
-    id: "1",
-    date: "09 Jun 2026, 07:00",
-    unitName: "Transfer Unit A",
-    driver: "John Smith",
-    vehicle: "TRK-001",
-    type: "issue",
-    quantity: 200,
-    closingBalance: 450,
-    reason: "Field Operations",
-  },
-  {
-    id: "2",
-    date: "08 Jun 2026, 17:30",
-    unitName: "Transfer Unit A",
-    driver: "John Smith",
-    vehicle: "TRK-001",
-    type: "return",
-    quantity: 50,
-    closingBalance: 650,
-    reason: "Unused fuel",
-  },
-  {
-    id: "3",
-    date: "08 Jun 2026, 06:45",
-    unitName: "Transfer Unit A",
-    driver: "Mike Johnson",
-    vehicle: "TRK-002",
-    type: "issue",
-    quantity: 300,
-    closingBalance: 600,
-    reason: "Harvest Season",
-  },
-  {
-    id: "4",
-    date: "07 Jun 2026, 08:00",
-    unitName: "Transfer Unit A",
-    driver: "Sarah Wilson",
-    vehicle: "TRK-003",
-    type: "issue",
-    quantity: 150,
-    closingBalance: 900,
-    reason: "Transport",
-  },
-];
-
-// ────────────────────────────────────────────────────────────────────────────
-
 type TransactionTab = "storage" | "transfer";
 
 interface HomeScreenProps {
@@ -347,7 +253,7 @@ export function HomeScreen({ onMenuPress }: HomeScreenProps) {
 
   // ── Mapping HistoryRecord -> the card shapes the UI already expects ──────────
 
-  function formatHistoryDate(ts: Timestamp | undefined): string {
+  function formatHistoryDate(ts: { toDate: () => Date } | undefined): string {
     if (!ts) return "";
     const d = ts.toDate();
     return d.toLocaleString("en-ZA", {
@@ -500,7 +406,7 @@ export function HomeScreen({ onMenuPress }: HomeScreenProps) {
           {renderTankSection()}
         </View>
 
-        {/* Transaction History — still on mock data */}
+        {/* Transaction History */}
         <View style={styles.section}>
           <View style={styles.sectionHeader}>
             <Text style={styles.sectionTitle}>Transaction History</Text>
@@ -730,7 +636,7 @@ const styles = StyleSheet.create({
   },
   errorText: {
     ...Typography.caption,
-    color: Colors.error ?? "#DC2626",
+    color: Colors.status.error,
     textAlign: "center",
   },
   emptyText: {

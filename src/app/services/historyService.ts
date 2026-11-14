@@ -246,7 +246,10 @@ export async function recordTransactionHistoryFromForm(params: {
       transactionIds && transactionIds.length > 1 ? transactionIds : undefined,
     transactionType: formData.type,
     transactionDate: Timestamp.fromDate(formData.date),
-    transactionTime: formData.time,
+    transactionTime:
+      formData.type === "dispatch"
+        ? formData.time
+        : formData.time || new Date().toTimeString().slice(0, 5),
     snapshot: buildSnapshotFromForm(
       formData,
       unitName,

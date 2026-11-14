@@ -23,6 +23,7 @@ import { WizardHeader } from "@/components/common/WizardHeader";
 import { recordTransactionHistory } from "@/app/services/historyService";
 import {
   createTransaction,
+  recalcUnitTransactions,
   type PurchaseFormData,
   type Transaction,
 } from "@/app/services/transactionService";
@@ -45,12 +46,10 @@ interface FormState {
   vatNumber: FormField;
   orderNumber: FormField;
   date: FormField;
-  time: FormField;
   unit: FormField;
   litres: FormField;
   pricePerLitre: FormField;
   invoiceNumber: FormField;
-  notes: FormField;
 }
 
 const createInitialField = (value = ""): FormField => ({
@@ -64,12 +63,10 @@ const initialFormState: FormState = {
   vatNumber: createInitialField(),
   orderNumber: createInitialField(),
   date: createInitialField(new Date().toISOString().split("T")[0]),
-  time: createInitialField(new Date().toTimeString().slice(0, 5)),
   unit: createInitialField(),
   litres: createInitialField(),
   pricePerLitre: createInitialField(),
   invoiceNumber: createInitialField(),
-  notes: createInitialField(),
 };
 
 interface SelectedUnitInfo {
@@ -105,7 +102,6 @@ export function NewPurchaseScreen({
     string | string[] | null
   >(null);
   const [purchaseDate, setPurchaseDate] = useState<Date>(new Date());
-  const [purchaseTime, setPurchaseTime] = useState<Date>(new Date());
   const storageUnits = useLookupStore((s) => s.storageUnits);
   const transferUnits = useLookupStore((s) => s.transferUnits);
   const units = useMemo(
@@ -133,6 +129,20 @@ export function NewPurchaseScreen({
         value,
         touched: true,
         error: "",
+      },
+    }));
+  };
+
+  const updateFieldAndValidate = (
+    fieldName: keyof FormState,
+    value: string,
+  ) => {
+    setForm((prev) => ({
+      ...prev,
+      [fieldName]: {
+        value,
+        error: validateField(fieldName, value),
+        touched: true,
       },
     }));
   };
@@ -224,14 +234,29 @@ export function NewPurchaseScreen({
     }
   }, [form.litres.value, selectedUnit]);
 
+  const getTankCapacityBlocker = (litresValue: string): string => {
+    if (!selectedUnit?.tankSize) return "";
+    const litres = parseFloat(litresValue);
+    if (!litres || litres <= 0) return "";
+    const available = selectedUnit.tankSize - selectedUnit.currentBalance;
+    if (selectedUnit.currentBalance + litres <= selectedUnit.tankSize) return "";
+    const unitLabel =
+      selectedUnit.type === "transfer" ? "Transfer unit" : "Tank";
+    return `${unitLabel} capacity exceeded. Size: ${selectedUnit.tankSize}L, Current: ${selectedUnit.currentBalance}L, Available: ${available}L`;
+  };
+
   const validateField = (fieldName: keyof FormState, value: string): string => {
     switch (fieldName) {
       case "unit":
         return Validators.required(value, "Unit").error || "";
-      case "litres":
+      case "litres": {
         if (!Validators.required(value, "Litres").isValid)
           return "Litres is required";
-        return Validators.isPositiveNumber(value, "Litres").error || "";
+        const positiveError =
+          Validators.isPositiveNumber(value, "Litres").error || "";
+        if (positiveError) return positiveError;
+        return getTankCapacityBlocker(value);
+      }
       case "pricePerLitre":
         if (!Validators.required(value, "Price per Litre").isValid)
           return "Price per Litre is required";
@@ -275,6 +300,15 @@ export function NewPurchaseScreen({
       case 3:
         fieldsToValidate = ["litres", "pricePerLitre", "invoiceNumber"];
         break;
+      case 4:
+        // Re-check required fields before submit — step 4 itself has no required inputs
+        fieldsToValidate = [
+          "unit",
+          "litres",
+          "pricePerLitre",
+          "invoiceNumber",
+        ];
+        break;
     }
 
     let isValid = true;
@@ -295,10 +329,19 @@ export function NewPurchaseScreen({
   };
 
   const handleNext = () => {
-    if (validateCurrentStep()) {
-      if (currentStep < 4) {
-        setCurrentStep(currentStep + 1);
+    if (!validateCurrentStep()) return;
+    if (currentStep === 3) {
+      const capacityError = getTankCapacityBlocker(form.litres.value);
+      if (capacityError) {
+        setForm((prev) => ({
+          ...prev,
+          litres: { ...prev.litres, error: capacityError, touched: true },
+        }));
+        return;
       }
+    }
+    if (currentStep < 4) {
+      setCurrentStep(currentStep + 1);
     }
   };
 
@@ -312,6 +355,15 @@ export function NewPurchaseScreen({
 
   const handleSubmit = async () => {
     if (!validateCurrentStep()) {
+      if (validateField("unit", form.unit.value)) {
+        setCurrentStep(2);
+      } else if (
+        validateField("litres", form.litres.value) ||
+        validateField("pricePerLitre", form.pricePerLitre.value) ||
+        validateField("invoiceNumber", form.invoiceNumber.value)
+      ) {
+        setCurrentStep(3);
+      }
       return;
     }
 
@@ -325,12 +377,23 @@ export function NewPurchaseScreen({
       return;
     }
 
+    const quantity = parseFloat(form.litres.value) || 0;
+    const price = parseFloat(form.pricePerLitre.value) || 0;
+
+    if (
+      selectedUnit?.tankSize &&
+      selectedUnit.currentBalance + quantity > selectedUnit.tankSize
+    ) {
+      Alert.alert(
+        "Tank Capacity Exceeded",
+        `Tank size: ${selectedUnit.tankSize}L, Current: ${selectedUnit.currentBalance}L, Available: ${selectedUnit.tankSize - selectedUnit.currentBalance}L, Requested: ${quantity}L`,
+      );
+      return;
+    }
+
     setIsSubmitting(true);
 
     try {
-      const quantity = parseFloat(form.litres.value) || 0;
-      const price = parseFloat(form.pricePerLitre.value) || 0;
-
       const purchaseData: PurchaseFormData = {
         type: "purchase",
         date: purchaseDate,
@@ -348,6 +411,13 @@ export function NewPurchaseScreen({
         purchaseData,
         userId,
       )) as string;
+
+      try {
+        await recalcUnitTransactions(companyId, purchaseData.unitId);
+      } catch (err) {
+        console.warn("[recalc] Post-purchase recalculation issue:", err);
+        // non-blocking — same pattern as web, transaction already committed
+      }
 
       // Record history using the transaction as actually written to
       // Firestore, not a recomputed copy — avoids drift between what
@@ -376,9 +446,7 @@ export function NewPurchaseScreen({
 
       setSavedTransactionId(transactionId);
       Keyboard.dismiss();
-      setTimeout(() => {
-        setShowSuccessModal(true);
-      }, 100);
+      setShowSuccessModal(true);
     } catch (error) {
       Alert.alert(
         "Error",
@@ -388,11 +456,14 @@ export function NewPurchaseScreen({
       setIsSubmitting(false);
     }
   };
+
   const handleSuccessModalDone = () => {
     setShowSuccessModal(false);
     setForm(initialFormState);
     setCurrentStep(1);
     setSelectedUnit(null);
+    setPurchaseDate(new Date());
+    setTankWarning("");
     if (savedTransactionId) {
       onSuccess?.(savedTransactionId);
     }
@@ -444,10 +515,7 @@ export function NewPurchaseScreen({
           label: unit.name,
           value: unit.id,
         }))}
-        onSelect={(value) => {
-          updateField("unit", value);
-          handleBlur("unit");
-        }}
+        onSelect={(value) => updateFieldAndValidate("unit", value)}
         error={form.unit.touched ? form.unit.error : ""}
         icon="cube-outline"
       />
@@ -489,7 +557,7 @@ export function NewPurchaseScreen({
       <FormInput
         label="Litres"
         value={form.litres.value}
-        onChangeText={(text) => updateField("litres", text)}
+        onChangeText={(text) => updateFieldAndValidate("litres", text)}
         onBlur={() => handleBlur("litres")}
         error={form.litres.touched ? form.litres.error : ""}
         placeholder="Enter litres"
@@ -511,7 +579,7 @@ export function NewPurchaseScreen({
       <FormInput
         label="Price per Litre (R)"
         value={form.pricePerLitre.value}
-        onChangeText={(text) => updateField("pricePerLitre", text)}
+        onChangeText={(text) => updateFieldAndValidate("pricePerLitre", text)}
         onBlur={() => handleBlur("pricePerLitre")}
         error={form.pricePerLitre.touched ? form.pricePerLitre.error : ""}
         placeholder="Enter price per litre"
@@ -522,7 +590,7 @@ export function NewPurchaseScreen({
       <FormInput
         label="Invoice Number"
         value={form.invoiceNumber.value}
-        onChangeText={(text) => updateField("invoiceNumber", text)}
+        onChangeText={(text) => updateFieldAndValidate("invoiceNumber", text)}
         onBlur={() => handleBlur("invoiceNumber")}
         error={form.invoiceNumber.touched ? form.invoiceNumber.error : ""}
         placeholder="Enter invoice number"
@@ -539,18 +607,6 @@ export function NewPurchaseScreen({
         value={purchaseDate}
         onChange={setPurchaseDate}
         icon="calendar-outline"
-      />
-
-      <FormInput
-        label="Notes"
-        value={form.notes.value}
-        onChangeText={(text) => updateField("notes", text)}
-        onBlur={() => {}}
-        error=""
-        placeholder="Enter any notes (optional, not saved with transaction)"
-        icon="create-outline"
-        optional
-        multiline
       />
     </View>
   );
@@ -590,7 +646,19 @@ export function NewPurchaseScreen({
 
         <View style={styles.buttonContainer}>
           {currentStep < 4 ? (
-            <TouchableOpacity style={styles.nextButton} onPress={handleNext}>
+            <TouchableOpacity
+              style={[
+                styles.nextButton,
+                currentStep === 3 &&
+                  Boolean(getTankCapacityBlocker(form.litres.value)) &&
+                  styles.buttonDisabled,
+              ]}
+              onPress={handleNext}
+              disabled={
+                currentStep === 3 &&
+                Boolean(getTankCapacityBlocker(form.litres.value))
+              }
+            >
               <Text style={styles.nextButtonText}>Next</Text>
               <View style={styles.buttonIconRight}>
                 <Ionicons name="arrow-forward" size={22} color={Colors.white} />
@@ -600,10 +668,15 @@ export function NewPurchaseScreen({
             <TouchableOpacity
               style={[
                 styles.submitButton,
-                isSubmitting && styles.buttonDisabled,
+                (isSubmitting ||
+                  Boolean(getTankCapacityBlocker(form.litres.value))) &&
+                  styles.buttonDisabled,
               ]}
               onPress={handleSubmit}
-              disabled={isSubmitting}
+              disabled={
+                isSubmitting ||
+                Boolean(getTankCapacityBlocker(form.litres.value))
+              }
             >
               <Text style={styles.submitButtonText}>
                 {isSubmitting ? "Submitting..." : "Submit Purchase"}

@@ -26,6 +26,7 @@ export function SuccessModal({
       transparent
       animationType="fade"
       statusBarTranslucent
+      onRequestClose={onDone}
     >
       <View style={styles.overlay}>
         <View style={styles.container}>

@@ -44,6 +44,17 @@ export const Validators = {
     return { isValid: true };
   },
 
+  isNonNegativeNumber: (value: string, fieldName: string): ValidationResult => {
+    const num = Number(value);
+    if (value && (isNaN(num) || num < 0)) {
+      return {
+        isValid: false,
+        error: `${fieldName} must be zero or a positive number`,
+      };
+    }
+    return { isValid: true };
+  },
+
   isValidVAT: (value: string): ValidationResult => {
     if (value && !/^\d{10}$/.test(value.replace(/\s/g, ''))) {
       return { isValid: false, error: 'VAT number must be 10 digits' };

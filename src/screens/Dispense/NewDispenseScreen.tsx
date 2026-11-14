@@ -17,6 +17,7 @@ import { recordTransactionHistory } from "@/app/services/historyService";
 import { useLookupStore } from "@/app/services/lookupService";
 import {
   createTransaction,
+  recalcUnitTransactions,
   validateVehicleKmReading,
   type Transaction,
   type DispenseFormData as TxDispenseFormData,
@@ -58,7 +59,6 @@ interface FormState {
   reason1AreaId: FormField;
   reason2WorkDescriptionId: FormField;
   reason3ProduceId: FormField;
-  notes: FormField;
 }
 
 const createInitialField = (value = ""): FormField => ({
@@ -80,7 +80,6 @@ const initialFormState: FormState = {
   reason1AreaId: createInitialField(),
   reason2WorkDescriptionId: createInitialField(),
   reason3ProduceId: createInitialField(),
-  notes: createInitialField(),
 };
 
 interface UnitInfo {
@@ -167,9 +166,11 @@ export function NewDispenseScreen({
     return existing?.id || STOCK_TRANSFER_PRODUCT_TYPE_ID;
   }, [productTypes]);
 
-  // Areas is a real Firestore-backed lookup — safe to append a synthetic
-  // entry here since we seed the matching doc in the effect below.
-  const areasWithStockTransfer = useMemo(() => {
+  // Area options: company areas only for normal dispenses.
+  // Stock Transfer is injected only for storage -> transfer unit flows
+  // (and only when it is not already a real area doc).
+  const areaOptions = useMemo(() => {
+    if (!isStockTransferDispense) return areas;
     const exists = areas.some(
       (a) =>
         a.id === stockTransferAreaId ||
@@ -178,12 +179,13 @@ export function NewDispenseScreen({
     return exists
       ? areas
       : [...areas, { id: stockTransferAreaId, name: STOCK_TRANSFER_LABEL }];
-  }, [areas, stockTransferAreaId]);
+  }, [areas, isStockTransferDispense, stockTransferAreaId]);
 
-  // workDescriptions/productTypes come from the company profile's string
-  // arrays, not a real per-item collection — so this is a display-only
-  // synthetic entry, never persisted.
-  const workDescriptionsWithStockTransfer = useMemo(() => {
+  // workDescriptions / productTypes come from companyProfile string arrays.
+  // Never invent "Stock Transfer" there for normal vehicle dispenses — that
+  // made rip/haver look like two options with a fake Stock Transfer row.
+  const workDescriptionOptions = useMemo(() => {
+    if (!isStockTransferDispense) return workDescriptions;
     const exists = workDescriptions.some(
       (w) =>
         w.id === stockTransferWorkDescriptionId ||
@@ -195,9 +197,14 @@ export function NewDispenseScreen({
           ...workDescriptions,
           { id: stockTransferWorkDescriptionId, name: STOCK_TRANSFER_LABEL },
         ];
-  }, [workDescriptions, stockTransferWorkDescriptionId]);
+  }, [
+    workDescriptions,
+    isStockTransferDispense,
+    stockTransferWorkDescriptionId,
+  ]);
 
-  const productTypesWithStockTransfer = useMemo(() => {
+  const productTypeOptions = useMemo(() => {
+    if (!isStockTransferDispense) return productTypes;
     const exists = productTypes.some(
       (p) =>
         p.id === stockTransferProductTypeId ||
@@ -209,7 +216,7 @@ export function NewDispenseScreen({
           ...productTypes,
           { id: stockTransferProductTypeId, name: STOCK_TRANSFER_LABEL },
         ];
-  }, [productTypes, stockTransferProductTypeId]);
+  }, [productTypes, isStockTransferDispense, stockTransferProductTypeId]);
 
   const didEnsureAreaRef = useRef(false);
 
@@ -254,28 +261,58 @@ export function NewDispenseScreen({
     void seedArea();
   }, [isStockTransferDispense, areas, companyId, stockTransferAreaId]);
 
-  // Auto-default reason fields when this becomes a stock-transfer dispense
+  // Lock reason fields to Stock Transfer for that flow; clear the sentinel
+  // values again when switching back to a normal vehicle dispense.
   useEffect(() => {
-    if (!isStockTransferDispense) return;
+    if (isStockTransferDispense) {
+      setForm((prev) => ({
+        ...prev,
+        reason1AreaId: {
+          ...prev.reason1AreaId,
+          value: stockTransferAreaId,
+          error: "",
+          touched: true,
+        },
+        reason2WorkDescriptionId: {
+          ...prev.reason2WorkDescriptionId,
+          value: stockTransferWorkDescriptionId,
+          error: "",
+          touched: true,
+        },
+        reason3ProduceId: {
+          ...prev.reason3ProduceId,
+          value: stockTransferProductTypeId,
+          error: "",
+          touched: true,
+        },
+      }));
+      return;
+    }
 
-    setForm((prev) => ({
-      ...prev,
-      reason1AreaId: {
-        ...prev.reason1AreaId,
-        value: stockTransferAreaId,
-        error: "",
-      },
-      reason2WorkDescriptionId: {
-        ...prev.reason2WorkDescriptionId,
-        value: stockTransferWorkDescriptionId,
-        error: "",
-      },
-      reason3ProduceId: {
-        ...prev.reason3ProduceId,
-        value: stockTransferProductTypeId,
-        error: "",
-      },
-    }));
+    setForm((prev) => {
+      const clearIfSentinel = (
+        field: FormField,
+        sentinelId: string,
+      ): FormField => {
+        const isSentinel =
+          field.value === sentinelId ||
+          field.value.toLowerCase() === STOCK_TRANSFER_LABEL.toLowerCase();
+        return isSentinel ? createInitialField() : field;
+      };
+
+      return {
+        ...prev,
+        reason1AreaId: clearIfSentinel(prev.reason1AreaId, stockTransferAreaId),
+        reason2WorkDescriptionId: clearIfSentinel(
+          prev.reason2WorkDescriptionId,
+          stockTransferWorkDescriptionId,
+        ),
+        reason3ProduceId: clearIfSentinel(
+          prev.reason3ProduceId,
+          stockTransferProductTypeId,
+        ),
+      };
+    });
   }, [
     isStockTransferDispense,
     stockTransferAreaId,
@@ -530,6 +567,27 @@ export function NewDispenseScreen({
     });
   };
 
+  const getQuantityBlocker = (quantityValue: string): string => {
+    const quantity = parseFloat(quantityValue);
+    if (!quantity || quantity <= 0) return "";
+
+    if (selectedUnit && quantity > selectedUnit.currentBalance) {
+      return `Insufficient fuel. Available: ${selectedUnit.currentBalance}L, Requested: ${quantity}L`;
+    }
+
+    if (
+      isDispatchToTransferUnit &&
+      destinationUnit?.tankSize &&
+      destinationUnit.currentBalance + quantity > destinationUnit.tankSize
+    ) {
+      const available =
+        destinationUnit.tankSize - destinationUnit.currentBalance;
+      return `Destination capacity exceeded. Tank size: ${destinationUnit.tankSize}L, Current: ${destinationUnit.currentBalance}L, Available: ${available}L`;
+    }
+
+    return "";
+  };
+
   const validateField = (fieldName: keyof FormState, value: string): string => {
     switch (fieldName) {
       case "unitId":
@@ -555,11 +613,17 @@ export function NewDispenseScreen({
         if (!isDispatchToUsageVehicle) return "";
         if (!Validators.required(value, "KM/HR Reading").isValid)
           return "KM/HR Reading is required";
-        return Validators.isPositiveNumber(value, "KM/HR Reading").error || "";
-      case "quantity":
+        return (
+          Validators.isNonNegativeNumber(value, "KM/HR Reading").error || ""
+        );
+      case "quantity": {
         if (!Validators.required(value, "Litres").isValid)
           return "Litres is required";
-        return Validators.isPositiveNumber(value, "Litres").error || "";
+        const positiveError =
+          Validators.isPositiveNumber(value, "Litres").error || "";
+        if (positiveError) return positiveError;
+        return getQuantityBlocker(value);
+      }
       case "reason1AreaId":
         return Validators.required(value, "Area").error || "";
       case "reason2WorkDescriptionId":
@@ -683,16 +747,14 @@ export function NewDispenseScreen({
       }
 
       const selectedAreaName =
-        areasWithStockTransfer.find((a) => a.id === form.reason1AreaId.value)
-          ?.name || "";
+        areaOptions.find((a) => a.id === form.reason1AreaId.value)?.name || "";
       const selectedWorkDescriptionName =
-        workDescriptionsWithStockTransfer.find(
+        workDescriptionOptions.find(
           (w) => w.id === form.reason2WorkDescriptionId.value,
         )?.name || "";
       const selectedProductTypeName =
-        productTypesWithStockTransfer.find(
-          (p) => p.id === form.reason3ProduceId.value,
-        )?.name || "";
+        productTypeOptions.find((p) => p.id === form.reason3ProduceId.value)
+          ?.name || "";
 
       const dispenseData: TxDispenseFormData = {
         type: "dispatch",
@@ -725,25 +787,55 @@ export function NewDispenseScreen({
         ? transactionResult[0]
         : transactionResult;
 
-      // Record history off the actual written transaction, not a
-      // recomputed copy — avoids drift with FIFO price/balances.
       try {
-        const txSnap = await getDoc(
-          doc(db, "transactions", firstTransactionId),
+        await recalcUnitTransactions(companyId, form.unitId.value);
+        if (isDispatchToTransferUnit && form.vehicleId.value) {
+          // form.vehicleId.value holds the destination transfer unit's id in this flow
+          await recalcUnitTransactions(companyId, form.vehicleId.value);
+        }
+      } catch (err) {
+        console.warn("[recalc] Post-dispense recalculation issue:", err);
+      }
+
+      // Record history from the written tx(s). Multi-batch FIFO splits write
+      // several docs — merge them so app history shows the full litres and
+      // final closing balance, not only the first batch slice.
+      try {
+        const transactionIds = Array.isArray(transactionResult)
+          ? transactionResult
+          : [transactionResult];
+
+        const snaps = await Promise.all(
+          transactionIds.map((id) => getDoc(doc(db, "transactions", id))),
         );
-        if (txSnap.exists()) {
-          const transaction = {
-            ...txSnap.data(),
-            transactionId: txSnap.id,
-          } as Transaction;
+        const txs = snaps
+          .filter((snap) => snap.exists())
+          .map(
+            (snap) =>
+              ({ ...snap.data(), transactionId: snap.id }) as Transaction,
+          );
+
+        if (txs.length > 0) {
+          const first = txs[0];
+          const last = txs[txs.length - 1];
+          const totalQuantity = txs.reduce((sum, tx) => sum + tx.quantity, 0);
+          const totalAmount = txs.reduce((sum, tx) => sum + tx.amount, 0);
+
+          const transaction: Transaction = {
+            ...first,
+            quantity: totalQuantity,
+            amount: totalAmount,
+            price: totalQuantity > 0 ? totalAmount / totalQuantity : first.price,
+            openingBalance: first.openingBalance,
+            closingBalance: last.closingBalance,
+          };
 
           await recordTransactionHistory({
             companyId,
             transaction,
             transactionId: firstTransactionId,
-            transactionIds: Array.isArray(transactionResult)
-              ? transactionResult
-              : undefined,
+            transactionIds:
+              transactionIds.length > 1 ? transactionIds : undefined,
             userId,
           });
         }
@@ -921,7 +1013,7 @@ export function NewDispenseScreen({
             value={form.kmHrReading.value}
             onChangeText={(text) => {
               userTouchedKmRef.current = true;
-              updateField("kmHrReading", text);
+              updateFieldAndValidate("kmHrReading", text);
             }}
             onBlur={() => handleBlur("kmHrReading")}
             error={form.kmHrReading.touched ? form.kmHrReading.error : ""}
@@ -964,7 +1056,7 @@ export function NewDispenseScreen({
       <Dropdown
         label="Area"
         value={form.reason1AreaId.value}
-        options={areasWithStockTransfer.map((area) => ({
+        options={areaOptions.map((area) => ({
           label: area.name,
           value: area.id,
         }))}
@@ -979,7 +1071,7 @@ export function NewDispenseScreen({
       <Dropdown
         label="Work Description"
         value={form.reason2WorkDescriptionId.value}
-        options={workDescriptionsWithStockTransfer.map((w) => ({
+        options={workDescriptionOptions.map((w) => ({
           label: w.name,
           value: w.id,
         }))}
@@ -998,7 +1090,7 @@ export function NewDispenseScreen({
       <Dropdown
         label="Produce"
         value={form.reason3ProduceId.value}
-        options={productTypesWithStockTransfer.map((p) => ({
+        options={productTypeOptions.map((p) => ({
           label: p.name,
           value: p.id,
         }))}
@@ -1023,7 +1115,7 @@ export function NewDispenseScreen({
       <FormInput
         label="Litres Dispensed"
         value={form.quantity.value}
-        onChangeText={(text) => updateField("quantity", text)}
+        onChangeText={(text) => updateFieldAndValidate("quantity", text)}
         onBlur={() => handleBlur("quantity")}
         error={form.quantity.touched ? form.quantity.error : ""}
         placeholder="Enter litres"
@@ -1109,10 +1201,15 @@ export function NewDispenseScreen({
             <TouchableOpacity
               style={[
                 styles.submitButton,
-                isSubmitting && styles.buttonDisabled,
+                (isSubmitting ||
+                  Boolean(getQuantityBlocker(form.quantity.value))) &&
+                  styles.buttonDisabled,
               ]}
               onPress={handleSubmit}
-              disabled={isSubmitting}
+              disabled={
+                isSubmitting ||
+                Boolean(getQuantityBlocker(form.quantity.value))
+              }
             >
               <Text style={styles.submitButtonText}>
                 {isSubmitting ? "Submitting..." : "Submit Transaction"}

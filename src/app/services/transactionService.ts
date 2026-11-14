@@ -135,6 +135,8 @@ export interface Transaction {
 export interface PurchaseFormData {
   type: "purchase";
   date: Date;
+  /** HH:mm – kept for sorting / recalc alongside dispatches */
+  time?: string;
   unitId: string;
   quantity: number;
   price: number;
@@ -291,10 +293,31 @@ function getCurrentFuelPrice(unit: StorageUnit): number {
 
 // KM reading validation
 
+/** Calendar day only — time-of-day lives in the separate `time` (HH:mm) field. */
+function startOfLocalDay(date: Date): Date {
+  const d = new Date(date);
+  d.setHours(0, 0, 0, 0);
+  return d;
+}
+
 function parseTimeMs(time: string | undefined): number {
   if (!time) return 0;
   const [h, m] = time.split(":").map(Number);
   return (h * 3600 + m * 60) * 1000;
+}
+
+/** Sort key for a transaction: date at local midnight + HH:mm. Avoids double-counting when `date` still carries a clock time. */
+function transactionSortMillis(tx: {
+  transactionAt?: { toMillis?: () => number };
+  date?: { toDate?: () => Date; toMillis?: () => number };
+  time?: string;
+}): number {
+  if (tx.transactionAt?.toMillis) return tx.transactionAt.toMillis();
+  if (tx.date?.toDate) {
+    return startOfLocalDay(tx.date.toDate()).getTime() + parseTimeMs(tx.time);
+  }
+  if (tx.date?.toMillis) return tx.date.toMillis() + parseTimeMs(tx.time);
+  return parseTimeMs(tx.time);
 }
 
 export async function validateVehicleKmReading(params: {
@@ -325,14 +348,10 @@ export async function validateVehicleKmReading(params: {
     ),
   );
 
-  const dateOnly = new Date(txDate);
-  dateOnly.setHours(0, 0, 0, 0);
-  const txMillis = dateOnly.getTime() + parseTimeMs(txTime);
+  const txMillis =
+    startOfLocalDay(txDate).getTime() + parseTimeMs(txTime);
 
-  const getTxMillis = (tx: any): number => {
-    if (tx.transactionAt?.toMillis) return tx.transactionAt.toMillis();
-    return tx.date.toMillis() + parseTimeMs(tx.time);
-  };
+  const getTxMillis = (tx: any): number => transactionSortMillis(tx);
 
   const txs = snapshot.docs
     .map((d) => ({ id: d.id, ...d.data() }))
@@ -512,12 +531,17 @@ export async function createTransaction(
       ? df.vehicleId
       : null;
 
+  const transactionTime =
+    formData.type === "dispatch"
+      ? formData.time
+      : formData.time || new Date().toTimeString().slice(0, 5);
+
   //  Base transaction payload
   const baseData = {
     companyId,
     type: formData.type,
-    date: Timestamp.fromDate(formData.date),
-    time: formData.time,
+    date: Timestamp.fromDate(startOfLocalDay(formData.date)),
+    time: transactionTime,
     unitId: formData.unitId,
     unitType: currentUnit.type,
     unitName: currentUnit.name,
@@ -684,7 +708,7 @@ export async function createTransaction(
             createdBy: userId,
             type: formData.type,
             unitId: formData.unitId,
-            date: Timestamp.fromDate(formData.date),
+            date: Timestamp.fromDate(startOfLocalDay(formData.date)),
             transactionIds,
           }),
         );
@@ -752,7 +776,7 @@ export async function createTransaction(
             createdBy: userId,
             type: formData.type,
             unitId: formData.unitId,
-            date: Timestamp.fromDate(formData.date),
+            date: Timestamp.fromDate(startOfLocalDay(formData.date)),
             transactionIds: [transactionRef.id],
           }),
         );
@@ -995,14 +1019,11 @@ export async function getTransactions(
     );
   }
 
-  // Sort by date + time
+  // Sort by calendar date + HH:mm (not raw date Timestamp clock time)
   transactions.sort((a, b) => {
-    const da = (a.date as Timestamp).toMillis();
-    const db_ = (b.date as Timestamp).toMillis();
-    if (da !== db_) return orderDir === "desc" ? db_ - da : da - db_;
-    const ta = typeof a.time === "string" ? a.time : "00:00";
-    const tb = typeof b.time === "string" ? b.time : "00:00";
-    return orderDir === "desc" ? tb.localeCompare(ta) : ta.localeCompare(tb);
+    const da = transactionSortMillis(a);
+    const db_ = transactionSortMillis(b);
+    return orderDir === "desc" ? db_ - da : da - db_;
   });
 
   return {
@@ -1060,14 +1081,9 @@ export function subscribeToTransactions(
             t.type === "transfer",
         )
         .sort((a, b) => {
-          const da = (a.date as Timestamp).toMillis();
-          const db_ = (b.date as Timestamp).toMillis();
-          if (da !== db_) return orderDir === "desc" ? db_ - da : da - db_;
-          const ta = typeof a.time === "string" ? a.time : "00:00";
-          const tb = typeof b.time === "string" ? b.time : "00:00";
-          return orderDir === "desc"
-            ? tb.localeCompare(ta)
-            : ta.localeCompare(tb);
+          const da = transactionSortMillis(a);
+          const db_ = transactionSortMillis(b);
+          return orderDir === "desc" ? db_ - da : da - db_;
         });
       options.onUpdate(transactions);
     },
@@ -1105,11 +1121,6 @@ export async function recalcUnitTransactions(
     });
   }
 
-  const parseTime = (t: string | undefined) => {
-    if (!t) return 0;
-    const [h, m] = t.split(":").map(Number);
-    return h * 3_600_000 + m * 60_000;
-  };
   const parseBatchOrder = (o: unknown): number => {
     if (typeof o !== "string") return Infinity;
     const m = o.match(/_batch_(\d+)/i);
@@ -1119,10 +1130,8 @@ export async function recalcUnitTransactions(
   const transactions = snapshot.docs
     .map((d) => ({ id: d.id, ...d.data() }) as any)
     .sort((a: any, b: any) => {
-      const ta =
-        a.transactionAt?.toMillis?.() ?? a.date.toMillis() + parseTime(a.time);
-      const tb =
-        b.transactionAt?.toMillis?.() ?? b.date.toMillis() + parseTime(b.time);
+      const ta = transactionSortMillis(a);
+      const tb = transactionSortMillis(b);
       if (ta !== tb) return ta - tb;
       const ab = parseBatchOrder(a.orderNumber);
       const bb = parseBatchOrder(b.orderNumber);

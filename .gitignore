@@ -33,6 +33,10 @@ yarn-error.*
 # local env files
 .env*.local
 
+# Firebase admin credentials (repair scripts)
+serviceAccount.json
+*-firebase-adminsdk*.json
+
 # typescript
 *.tsbuildinfo
 
