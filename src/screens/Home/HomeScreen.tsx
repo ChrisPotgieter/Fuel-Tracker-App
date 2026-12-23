@@ -1,38 +1,35 @@
-// HomeScreen.tsx — full updated file
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useMemo, useRef, useState } from "react";
 import {
   ActivityIndicator,
   Dimensions,
   FlatList,
-  Modal,
   NativeScrollEvent,
   NativeSyntheticEvent,
   ScrollView,
-  StyleSheet,
   Text,
   TouchableOpacity,
   View,
 } from "react-native";
 
-import { db } from "@/app/services/firebase";
-import {
-  getCompanyHistory,
-  type HistoryRecord,
-} from "@/app/services/historyService";
 import { AppHeader } from "@/components/common/AppHeader";
+import { SegmentedControl } from "@/components/common/SegmentedControl";
 import {
   StorageTransaction,
   StorageTransactionCard,
+  TankFilterModal,
   TankOverviewCard,
   TransferTransaction,
   TransferTransactionCard,
 } from "@/components/home";
+import { useCompanyHistory } from "@/hooks/useCompanyHistory";
+import { useTankFilter } from "@/hooks/useTankFilter";
 import { useTankUnits } from "@/hooks/useTankUnits";
+import type { HistoryRecord } from "@/services";
 import { userAuthStore } from "@/stores/userAuthStore";
 import { Colors } from "@/theme/colors";
-import { BorderRadius, Spacing } from "@/theme/spacing";
-import { Typography } from "@/theme/typography";
-import { doc, getDoc, setDoc } from "firebase/firestore";
+import { Spacing } from "@/theme/spacing";
+
+import { styles } from "./HomeScreen.styles";
 
 const { width: SCREEN_WIDTH } = Dimensions.get("window");
 
@@ -42,7 +39,8 @@ interface HomeScreenProps {
   onMenuPress?: () => void;
 }
 
-function formatTimestamp(ts: any): string | undefined {
+/** "Just now", "5h ago", "3 days ago". */
+function formatTimeAgo(ts: any): string | undefined {
   if (!ts) return undefined;
   try {
     const d = ts?.toDate ? ts.toDate() : new Date(ts);
@@ -56,72 +54,80 @@ function formatTimestamp(ts: any): string | undefined {
   }
 }
 
+function formatHistoryDate(ts: { toDate: () => Date } | undefined): string {
+  if (!ts) return "";
+  return ts.toDate().toLocaleString("en-ZA", {
+    day: "2-digit",
+    month: "short",
+    year: "numeric",
+    hour: "2-digit",
+    minute: "2-digit",
+    hour12: false,
+  });
+}
+
+function toStorageTransaction(r: HistoryRecord): StorageTransaction {
+  return {
+    id: r.historyId,
+    date: formatHistoryDate(r.createdAt),
+    unitName: r.snapshot.unitName,
+    type: r.eventType === "PURCHASE_CREATED" ? "purchase" : "issue",
+    quantity: r.snapshot.quantity,
+    vehicle: r.snapshot.vehicleRegistration,
+    closingBalance: r.snapshot.closingBalance,
+    price: r.snapshot.price,
+    amount: r.snapshot.amount,
+  };
+}
+
+function toTransferTransaction(r: HistoryRecord): TransferTransaction {
+  return {
+    id: r.historyId,
+    date: formatHistoryDate(r.createdAt),
+    unitName: r.snapshot.unitName,
+    driver: r.snapshot.driverName ?? "",
+    vehicle: r.snapshot.vehicleRegistration ?? "",
+    // Returns are not recorded yet, so every transfer-unit event is an issue.
+    type: "issue",
+    quantity: r.snapshot.quantity,
+    closingBalance: r.snapshot.closingBalance,
+    reason: r.snapshot.reasonArea || r.snapshot.reasonDescription || "",
+  };
+}
+
 export function HomeScreen({ onMenuPress }: HomeScreenProps) {
   const companyId = userAuthStore((s) => s.companyId);
-  const [companyName, setCompanyName] = useState<string>("");
-  const {
-    units,
-    loading: tanksLoading,
-    error: tanksError,
-  } = useTankUnits(companyId ?? undefined);
+  const companyName = userAuthStore((s) => s.companyName);
 
-  const tankCards = useMemo(() => {
-    return units.map((u) => ({
-      ...u,
-      lastUpdated: formatTimestamp(u.updatedAt),
-    }));
-  }, [units]);
+  const { units, loading: tanksLoading, error: tanksError } =
+    useTankUnits(companyId);
+  const tankFilter = useTankFilter(companyId);
 
-  // ── Tank filter (which tanks to show) ────────────────────────────────────
-  // null = no preference saved yet -> show all tanks
-  const [visibleTankIds, setVisibleTankIds] = useState<Set<string> | null>(
-    null,
-  );
+  const [activeTab, setActiveTab] = useState<TransactionTab>("storage");
+  const history = useCompanyHistory(companyId, activeTab);
+
+  const [activeTankIndex, setActiveTankIndex] = useState(0);
+  const flatListRef = useRef<FlatList>(null);
+
   const [filterModalVisible, setFilterModalVisible] = useState(false);
   const [pendingSelection, setPendingSelection] = useState<Set<string>>(
     new Set(),
   );
-  const [filterLoading, setFilterLoading] = useState(false);
-  const [savingFilter, setSavingFilter] = useState(false);
 
-  const filteredTankCards = useMemo(() => {
-    if (!visibleTankIds) return tankCards;
-    return tankCards.filter((t) => visibleTankIds.has(t.id));
-  }, [tankCards, visibleTankIds]);
+  const tankCards = useMemo(
+    () => units.map((u) => ({ ...u, lastUpdated: formatTimeAgo(u.updatedAt) })),
+    [units],
+  );
 
-  useEffect(() => {
-    if (!companyId) return;
-    let cancelled = false;
-
-    const loadTankFilter = async () => {
-      setFilterLoading(true);
-      try {
-        const snap = await getDoc(
-          doc(db, "companies", companyId, "settings", "tankOverview"),
-        );
-        if (cancelled) return;
-        if (snap.exists()) {
-          const ids = snap.data()?.["visibleTankIds"];
-          if (Array.isArray(ids)) {
-            setVisibleTankIds(new Set(ids));
-          }
-        }
-      } catch (error) {
-        console.error("Failed to load tank filter preferences:", error);
-      } finally {
-        if (!cancelled) setFilterLoading(false);
-      }
-    };
-
-    loadTankFilter();
-    return () => {
-      cancelled = true;
-    };
-  }, [companyId]);
+  const visibleTankCards = useMemo(() => {
+    const { visibleIds } = tankFilter;
+    return visibleIds ? tankCards.filter((t) => visibleIds.has(t.id)) : tankCards;
+  }, [tankCards, tankFilter.visibleIds]);
 
   const openFilterModal = () => {
-    // Default to "everything currently selected" (or all tanks if no saved filter yet)
-    setPendingSelection(new Set(visibleTankIds ?? tankCards.map((t) => t.id)));
+    setPendingSelection(
+      new Set(tankFilter.visibleIds ?? tankCards.map((t) => t.id)),
+    );
     setFilterModalVisible(true);
   };
 
@@ -137,174 +143,24 @@ export function HomeScreen({ onMenuPress }: HomeScreenProps) {
     });
   };
 
-  const handleSelectAllTanks = () => {
-    setPendingSelection(new Set(tankCards.map((t) => t.id)));
-  };
-
-  const handleDeselectAllTanks = () => {
-    setPendingSelection(new Set());
-  };
-
-  const handleSaveTankFilter = async () => {
-    if (!companyId) return;
-    setSavingFilter(true);
-    try {
-      const idsArray = Array.from(pendingSelection);
-      await setDoc(
-        doc(db, "companies", companyId, "settings", "tankOverview"),
-        { visibleTankIds: idsArray, updatedAt: new Date() },
-        { merge: true },
-      );
-      setVisibleTankIds(new Set(idsArray));
+  const saveTankFilter = async () => {
+    if (await tankFilter.save(pendingSelection)) {
       setFilterModalVisible(false);
-    } catch (error) {
-      console.error("Failed to save tank filter preferences:", error);
-    } finally {
-      setSavingFilter(false);
     }
   };
 
-  const [activeTab, setActiveTab] = useState<TransactionTab>("storage");
-  const [activeTankIndex, setActiveTankIndex] = useState(0);
-  const flatListRef = useRef<FlatList>(null);
-
-  const [historyRecords, setHistoryRecords] = useState<HistoryRecord[]>([]);
-  const [historyLoading, setHistoryLoading] = useState(false);
-  const [historyError, setHistoryError] = useState<string | null>(null);
-  const [historyLastDoc, setHistoryLastDoc] = useState<any>(undefined);
-  const [historyHasMore, setHistoryHasMore] = useState(false);
-
-  const handleScroll = (event: NativeSyntheticEvent<NativeScrollEvent>) => {
-    const contentOffsetX = event.nativeEvent.contentOffset.x;
-    const index = Math.round(contentOffsetX / (SCREEN_WIDTH - Spacing.xxl));
-    setActiveTankIndex(index);
+  const handleTankScroll = (event: NativeSyntheticEvent<NativeScrollEvent>) => {
+    const offsetX = event.nativeEvent.contentOffset.x;
+    setActiveTankIndex(Math.round(offsetX / (SCREEN_WIDTH - Spacing.xxl)));
   };
-
-  useEffect(() => {
-    if (!companyId) return;
-
-    const loadCompanyBasicInfo = async () => {
-      try {
-        const companyDoc = await getDoc(doc(db, "companies", companyId));
-        if (companyDoc.exists()) {
-          const companyData = companyDoc.data();
-          setCompanyName(
-            companyData["companyName"] || "Company Name Not Found",
-          );
-        }
-      } catch (error) {
-        console.error("Error loading company basic info:", error);
-        setCompanyName("Error Loading Company");
-      }
-    };
-
-    loadCompanyBasicInfo();
-  }, [companyId]);
-
-  useEffect(() => {
-    if (!companyId) return;
-    let cancelled = false;
-
-    const loadHistory = async () => {
-      setHistoryLoading(true);
-      setHistoryError(null);
-      try {
-        const { records, hasMore, lastDoc } = await getCompanyHistory(
-          companyId,
-          { unitType: activeTab, limit: 20 },
-        );
-        if (cancelled) return;
-        setHistoryRecords(records);
-        setHistoryHasMore(hasMore);
-        setHistoryLastDoc(lastDoc);
-      } catch (err) {
-        console.error("Failed to load history:", err);
-        if (!cancelled) setHistoryError("Failed to load transaction history.");
-      } finally {
-        if (!cancelled) setHistoryLoading(false);
-      }
-    };
-
-    loadHistory();
-    return () => {
-      cancelled = true;
-    };
-  }, [companyId, activeTab]);
-
-  // ---History ------------------------------
-  const handleLoadMoreHistory = async () => {
-    if (!companyId || !historyHasMore || historyLoading) return;
-    setHistoryLoading(true);
-    try {
-      const { records, hasMore, lastDoc } = await getCompanyHistory(companyId, {
-        unitType: activeTab,
-        limit: 20,
-        lastDoc: historyLastDoc,
-      });
-      setHistoryRecords((prev) => [...prev, ...records]);
-      setHistoryHasMore(hasMore);
-      setHistoryLastDoc(lastDoc);
-    } catch (err) {
-      console.error("Failed to load more history:", err);
-    } finally {
-      setHistoryLoading(false);
-    }
-  };
-
-  // ── Mapping HistoryRecord -> the card shapes the UI already expects ──────────
-
-  function formatHistoryDate(ts: { toDate: () => Date } | undefined): string {
-    if (!ts) return "";
-    const d = ts.toDate();
-    return d.toLocaleString("en-ZA", {
-      day: "2-digit",
-      month: "short",
-      year: "numeric",
-      hour: "2-digit",
-      minute: "2-digit",
-      hour12: false,
-    });
-  }
-
-  function toStorageTransaction(r: HistoryRecord): StorageTransaction {
-    return {
-      id: r.historyId,
-      date: formatHistoryDate(r.createdAt),
-      unitName: r.snapshot.unitName,
-      type: r.eventType === "PURCHASE_CREATED" ? "purchase" : "issue",
-      quantity: r.snapshot.quantity,
-      vehicle: r.snapshot.vehicleRegistration,
-      closingBalance: r.snapshot.closingBalance,
-      price: r.snapshot.price,
-      amount: r.snapshot.amount,
-    };
-  }
-
-  function toTransferTransaction(r: HistoryRecord): TransferTransaction {
-    return {
-      id: r.historyId,
-      date: formatHistoryDate(r.createdAt),
-      unitName: r.snapshot.unitName,
-      driver: r.snapshot.driverName ?? "",
-      vehicle: r.snapshot.vehicleRegistration ?? "",
-      // Your transactionService has no "return" concept today — every
-      // dispatch/transfer event maps to "issue" until that's added.
-      type: "issue",
-      quantity: r.snapshot.quantity,
-      closingBalance: r.snapshot.closingBalance,
-      reason: r.snapshot.reasonArea || r.snapshot.reasonDescription || "",
-    };
-  }
-
-  // ── Tank section rendering ─────────────────────────────────────────────────
 
   const renderTankSection = () => {
-    if (tanksLoading || filterLoading) {
+    if (tanksLoading || tankFilter.loading) {
       return (
         <ActivityIndicator
           size="large"
           color={Colors.primary}
-          style={{ marginVertical: Spacing.xl }}
+          style={styles.loadingIndicator}
         />
       );
     }
@@ -325,17 +181,17 @@ export function HomeScreen({ onMenuPress }: HomeScreenProps) {
       );
     }
 
-    if (filteredTankCards.length === 0) {
+    if (visibleTankCards.length === 0) {
       return (
         <View style={styles.feedbackBox}>
           <Text style={styles.emptyText}>
-            {visibleTankIds && visibleTankIds.size === 0
+            {tankFilter.visibleIds?.size === 0
               ? "Tank Overview is hidden. Tap Filter to show tanks again."
-              : "No tanks match your current filter."}
+              : "No tanks match the current filter."}
           </Text>
           <TouchableOpacity
             onPress={openFilterModal}
-            style={{ marginTop: Spacing.sm }}
+            style={styles.editFilterButton}
           >
             <Text style={styles.filterButtonText}>Edit filter</Text>
           </TouchableOpacity>
@@ -347,7 +203,7 @@ export function HomeScreen({ onMenuPress }: HomeScreenProps) {
       <>
         <FlatList
           ref={flatListRef}
-          data={filteredTankCards}
+          data={visibleTankCards}
           renderItem={({ item }) => <TankOverviewCard tank={item} />}
           keyExtractor={(item) => item.id}
           horizontal
@@ -357,13 +213,13 @@ export function HomeScreen({ onMenuPress }: HomeScreenProps) {
           decelerationRate="fast"
           snapToInterval={SCREEN_WIDTH - Spacing.xxl}
           contentContainerStyle={styles.tankList}
-          onScroll={handleScroll}
+          onScroll={handleTankScroll}
           scrollEventThrottle={16}
         />
         <View style={styles.pagination}>
-          {filteredTankCards.map((_, index) => (
+          {visibleTankCards.map((tank, index) => (
             <View
-              key={index}
+              key={tank.id}
               style={[
                 styles.paginationDot,
                 index === activeTankIndex && styles.paginationDotActive,
@@ -375,12 +231,53 @@ export function HomeScreen({ onMenuPress }: HomeScreenProps) {
     );
   };
 
+  const renderHistory = () => {
+    if (history.loading && history.records.length === 0) {
+      return (
+        <ActivityIndicator
+          size="small"
+          color={Colors.primary}
+          style={styles.loadingIndicator}
+        />
+      );
+    }
+
+    if (history.error) {
+      return (
+        <View style={styles.feedbackBox}>
+          <Text style={styles.errorText}>{history.error}</Text>
+        </View>
+      );
+    }
+
+    if (history.records.length === 0) {
+      return (
+        <View style={styles.feedbackBox}>
+          <Text style={styles.emptyText}>No transactions yet.</Text>
+        </View>
+      );
+    }
+
+    return history.records.map((r) =>
+      activeTab === "storage" ? (
+        <StorageTransactionCard
+          key={r.historyId}
+          transaction={toStorageTransaction(r)}
+        />
+      ) : (
+        <TransferTransactionCard
+          key={r.historyId}
+          transaction={toTransferTransaction(r)}
+        />
+      ),
+    );
+  };
+
   return (
     <View style={styles.container}>
-      <AppHeader title={companyName} onMenuPress={onMenuPress} />
+      <AppHeader title={companyName ?? ""} onMenuPress={onMenuPress} />
 
       <ScrollView style={styles.content} showsVerticalScrollIndicator={false}>
-        {/* Tank Overview */}
         <View style={styles.section}>
           <View style={styles.sectionHeader}>
             <Text style={styles.sectionTitle}>Tank Overview</Text>
@@ -399,90 +296,37 @@ export function HomeScreen({ onMenuPress }: HomeScreenProps) {
                 />
               </View>
               <Text style={styles.filterButtonText}>
-                {visibleTankIds ? "Filtered" : "Filter"}
+                {tankFilter.visibleIds ? "Filtered" : "Filter"}
               </Text>
             </TouchableOpacity>
           </View>
           {renderTankSection()}
         </View>
 
-        {/* Transaction History */}
         <View style={styles.section}>
           <View style={styles.sectionHeader}>
             <Text style={styles.sectionTitle}>Transaction History</Text>
           </View>
 
-          <View style={styles.tabContainer}>
-            <TouchableOpacity
-              style={[styles.tab, activeTab === "storage" && styles.tabActive]}
-              onPress={() => setActiveTab("storage")}
-            >
-              <Text
-                style={[
-                  styles.tabText,
-                  activeTab === "storage" && styles.tabTextActive,
-                ]}
-              >
-                Storage
-              </Text>
-            </TouchableOpacity>
-            <TouchableOpacity
-              style={[styles.tab, activeTab === "transfer" && styles.tabActive]}
-              onPress={() => setActiveTab("transfer")}
-            >
-              <Text
-                style={[
-                  styles.tabText,
-                  activeTab === "transfer" && styles.tabTextActive,
-                ]}
-              >
-                Transfer
-              </Text>
-            </TouchableOpacity>
-          </View>
+          <SegmentedControl
+            value={activeTab}
+            onChange={setActiveTab}
+            options={[
+              { label: "Storage", value: "storage" },
+              { label: "Transfer", value: "transfer" },
+            ]}
+          />
 
-          <View style={styles.transactionList}>
-            {historyLoading && historyRecords.length === 0 ? (
-              <ActivityIndicator
-                size="small"
-                color={Colors.primary}
-                style={{ marginVertical: Spacing.xl }}
-              />
-            ) : historyError ? (
-              <View style={styles.feedbackBox}>
-                <Text style={styles.errorText}>{historyError}</Text>
-              </View>
-            ) : historyRecords.length === 0 ? (
-              <View style={styles.feedbackBox}>
-                <Text style={styles.emptyText}>No transactions yet.</Text>
-              </View>
-            ) : activeTab === "storage" ? (
-              historyRecords.map((r) => (
-                <StorageTransactionCard
-                  key={r.historyId}
-                  transaction={toStorageTransaction(r)}
-                  onPress={() => {}}
-                />
-              ))
-            ) : (
-              historyRecords.map((r) => (
-                <TransferTransactionCard
-                  key={r.historyId}
-                  transaction={toTransferTransaction(r)}
-                  onPress={() => {}}
-                />
-              ))
-            )}
-          </View>
+          <View style={styles.transactionList}>{renderHistory()}</View>
 
-          {historyHasMore && (
+          {history.hasMore && (
             <TouchableOpacity
               style={styles.loadMoreButton}
-              onPress={handleLoadMoreHistory}
-              disabled={historyLoading}
+              onPress={history.loadMore}
+              disabled={history.loading}
             >
               <Text style={styles.loadMoreText}>
-                {historyLoading ? "Loading..." : "Load More"}
+                {history.loading ? "Loading..." : "Load More"}
               </Text>
             </TouchableOpacity>
           )}
@@ -491,281 +335,17 @@ export function HomeScreen({ onMenuPress }: HomeScreenProps) {
         <View style={styles.bottomSpacer} />
       </ScrollView>
 
-      {/* Tank filter modal */}
-      <Modal
+      <TankFilterModal
         visible={filterModalVisible}
-        transparent
-        animationType="slide"
-        onRequestClose={() => setFilterModalVisible(false)}
-      >
-        <View style={styles.modalOverlay}>
-          <View style={styles.modalContent}>
-            <Text style={styles.modalTitle}>Show Tanks</Text>
-            <Text style={styles.modalSubtitle}>
-              Choose which tanks appear on your dashboard.
-            </Text>
-
-            <ScrollView style={styles.modalList}>
-              {tankCards.map((tank) => {
-                const checked = pendingSelection.has(tank.id);
-                return (
-                  <TouchableOpacity
-                    key={tank.id}
-                    style={styles.checkboxRow}
-                    onPress={() => toggleTankSelection(tank.id)}
-                    activeOpacity={0.7}
-                  >
-                    <View
-                      style={[
-                        styles.checkbox,
-                        checked && styles.checkboxChecked,
-                      ]}
-                    >
-                      {checked && <Text style={styles.checkboxMark}>✓</Text>}
-                    </View>
-                    <Text style={styles.checkboxLabel} numberOfLines={1}>
-                      {tank.name}
-                    </Text>
-                  </TouchableOpacity>
-                );
-              })}
-            </ScrollView>
-
-            <View style={styles.selectAllRow}>
-              <TouchableOpacity
-                onPress={handleSelectAllTanks}
-                style={styles.selectAllButton}
-              >
-                <Text style={styles.selectAllText}>Select all</Text>
-              </TouchableOpacity>
-              <TouchableOpacity
-                onPress={handleDeselectAllTanks}
-                style={styles.selectAllButton}
-              >
-                <Text style={styles.selectAllText}>Deselect all</Text>
-              </TouchableOpacity>
-            </View>
-
-            <View style={styles.modalActions}>
-              <TouchableOpacity
-                style={styles.modalCancelButton}
-                onPress={() => setFilterModalVisible(false)}
-                disabled={savingFilter}
-              >
-                <Text style={styles.modalCancelText}>Cancel</Text>
-              </TouchableOpacity>
-              <TouchableOpacity
-                style={styles.modalSaveButton}
-                onPress={handleSaveTankFilter}
-                disabled={savingFilter}
-              >
-                <Text style={styles.modalSaveText}>
-                  {savingFilter ? "Saving..." : "Save"}
-                </Text>
-              </TouchableOpacity>
-            </View>
-          </View>
-        </View>
-      </Modal>
+        tanks={tankCards}
+        pendingSelection={pendingSelection}
+        saving={tankFilter.saving}
+        onClose={() => setFilterModalVisible(false)}
+        onToggle={toggleTankSelection}
+        onSelectAll={() => setPendingSelection(new Set(tankCards.map((t) => t.id)))}
+        onDeselectAll={() => setPendingSelection(new Set())}
+        onSave={saveTankFilter}
+      />
     </View>
   );
 }
-
-const styles = StyleSheet.create({
-  container: { flex: 1, backgroundColor: Colors.surface },
-  content: { flex: 1 },
-  section: { paddingTop: Spacing.lg },
-  sectionHeader: {
-    flexDirection: "row",
-    justifyContent: "space-between",
-    alignItems: "center",
-    paddingHorizontal: Spacing.lg,
-    marginBottom: Spacing.md,
-  },
-  selectAllRow: {
-    flexDirection: "row",
-    justifyContent: "space-between",
-    marginTop: Spacing.sm,
-  },
-  sectionTitle: { ...Typography.h3, color: Colors.text.primary },
-  viewAllText: {
-    ...Typography.small,
-    color: Colors.primary,
-    fontWeight: "600",
-  },
-  filterButton: {
-    flexDirection: "row",
-    alignItems: "center",
-    gap: Spacing.xs,
-    paddingHorizontal: Spacing.sm,
-    paddingVertical: Spacing.xs,
-  },
-  filterIcon: {
-    alignItems: "center",
-    justifyContent: "center",
-  },
-  filterIconLine: {
-    height: 2,
-    borderRadius: 1,
-    backgroundColor: Colors.primary,
-  },
-  filterButtonText: {
-    ...Typography.small,
-    color: Colors.primary,
-    fontWeight: "600",
-  },
-  tankList: { paddingHorizontal: Spacing.md },
-  pagination: {
-    flexDirection: "row",
-    justifyContent: "center",
-    alignItems: "center",
-    marginTop: Spacing.md,
-    gap: Spacing.sm,
-  },
-  paginationDot: {
-    width: 8,
-    height: 8,
-    borderRadius: 4,
-    backgroundColor: Colors.border.default,
-  },
-  paginationDotActive: { backgroundColor: Colors.primary, width: 24 },
-  feedbackBox: {
-    marginHorizontal: Spacing.lg,
-    padding: Spacing.xl,
-    alignItems: "center",
-  },
-  errorText: {
-    ...Typography.caption,
-    color: Colors.status.error,
-    textAlign: "center",
-  },
-  emptyText: {
-    ...Typography.caption,
-    color: Colors.text.light,
-    textAlign: "center",
-  },
-  tabContainer: {
-    flexDirection: "row",
-    marginHorizontal: Spacing.lg,
-    marginBottom: Spacing.lg,
-    backgroundColor: Colors.white,
-    borderRadius: BorderRadius.lg,
-    padding: Spacing.xs,
-    borderWidth: 1,
-    borderColor: Colors.border.light,
-  },
-  tab: {
-    flex: 1,
-    paddingVertical: Spacing.md,
-    alignItems: "center",
-    borderRadius: BorderRadius.md,
-  },
-  tabActive: { backgroundColor: Colors.primary },
-  tabText: { ...Typography.bodySemiBold, color: Colors.text.secondary },
-  tabTextActive: { color: Colors.white },
-  transactionList: { paddingHorizontal: Spacing.lg },
-  loadMoreButton: {
-    alignSelf: "center",
-    paddingVertical: Spacing.md,
-    paddingHorizontal: Spacing.xxl,
-    marginTop: Spacing.sm,
-  },
-  loadMoreText: { ...Typography.bodySemiBold, color: Colors.primary },
-  bottomSpacer: { height: Spacing.huge },
-
-  // ── Filter modal ──────────────────────────────────────────────────────────
-  modalOverlay: {
-    flex: 1,
-    backgroundColor: "rgba(0,0,0,0.4)",
-    justifyContent: "flex-end",
-  },
-  modalContent: {
-    backgroundColor: Colors.white,
-    borderTopLeftRadius: BorderRadius.xl,
-    borderTopRightRadius: BorderRadius.xl,
-    padding: Spacing.lg,
-    maxHeight: "75%",
-  },
-  modalTitle: {
-    ...Typography.h3,
-    color: Colors.text.primary,
-  },
-  modalSubtitle: {
-    ...Typography.caption,
-    color: Colors.text.light,
-    marginTop: 2,
-    marginBottom: Spacing.md,
-  },
-  modalList: {
-    maxHeight: 320,
-  },
-  checkboxRow: {
-    flexDirection: "row",
-    alignItems: "center",
-    paddingVertical: Spacing.sm,
-    gap: Spacing.md,
-  },
-  checkbox: {
-    width: 22,
-    height: 22,
-    borderRadius: BorderRadius.sm ?? 4,
-    borderWidth: 2,
-    borderColor: Colors.border.default,
-    alignItems: "center",
-    justifyContent: "center",
-  },
-  checkboxChecked: {
-    backgroundColor: Colors.primary,
-    borderColor: Colors.primary,
-  },
-  checkboxMark: {
-    color: Colors.white,
-    fontSize: 14,
-    fontWeight: "700",
-  },
-  checkboxLabel: {
-    ...Typography.body,
-    color: Colors.text.primary,
-    flex: 1,
-  },
-  selectAllButton: {
-    alignSelf: "flex-start",
-    marginTop: Spacing.sm,
-  },
-  selectAllText: {
-    ...Typography.small,
-    color: Colors.primary,
-    fontWeight: "600",
-  },
-  modalActions: {
-    flexDirection: "row",
-    gap: Spacing.md,
-    marginTop: Spacing.lg,
-  },
-  modalCancelButton: {
-    flex: 1,
-    paddingVertical: Spacing.md,
-    alignItems: "center",
-    borderRadius: BorderRadius.md,
-    borderWidth: 1,
-    borderColor: Colors.border.default,
-  },
-  modalCancelText: {
-    ...Typography.bodySemiBold,
-    color: Colors.text.secondary,
-  },
-  modalSaveButton: {
-    flex: 1,
-    paddingVertical: Spacing.md,
-    alignItems: "center",
-    borderRadius: BorderRadius.md,
-    backgroundColor: Colors.primary,
-  },
-  modalSaveButtonDisabled: {
-    opacity: 0.5,
-  },
-  modalSaveText: {
-    ...Typography.bodySemiBold,
-    color: Colors.white,
-  },
-});

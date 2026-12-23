@@ -1,38 +1,37 @@
-import { Ionicons } from "@expo/vector-icons";
 import { useEffect, useMemo, useRef, useState } from "react";
-import {
-  Alert,
-  KeyboardAvoidingView,
-  Platform,
-  ScrollView,
-  StyleSheet,
-  Text,
-  TextInput,
-  TouchableOpacity,
-  View,
-} from "react-native";
+import { Alert, View } from "react-native";
 
-import { db } from "@/app/services/firebase";
-import { recordTransactionHistory } from "@/app/services/historyService";
-import { useLookupStore } from "@/app/services/lookupService";
-import {
-  createTransaction,
-  recalcUnitTransactions,
-  validateVehicleKmReading,
-  type Transaction,
-  type DispenseFormData as TxDispenseFormData,
-} from "@/app/services/transactionService";
 import { DateTimeField } from "@/components/common/DateTimeField";
 import { Dropdown } from "@/components/common/Dropdown";
-import { StepIndicator } from "@/components/common/StepIndicator";
 import { SuccessModal } from "@/components/common/SuccessModal";
-import { WizardHeader } from "@/components/common/WizardHeader";
+import {
+  FormInput,
+  InfoBox,
+  InfoEmphasis,
+  InfoLine,
+  InfoMuted,
+  NoticeCard,
+  WarningList,
+  WizardActionButton,
+  WizardScreen,
+  wizardStyles,
+} from "@/components/forms";
+import { useUnitDetails } from "@/hooks/useUnitDetails";
+import {
+  createTransaction,
+  db,
+  recalcUnitTransactions,
+  recordTransactionHistory,
+  useLookupStore,
+  validateVehicleKmReading,
+  type DispenseFormData as TxDispenseFormData,
+  type LookupOption,
+  type Transaction,
+} from "@/services";
 import { userAuthStore } from "@/stores/userAuthStore";
-import { Colors } from "@/theme/colors";
-import { BorderRadius, Spacing } from "@/theme/spacing";
-import { Typography } from "@/theme/typography";
+import { createInitialField, type FormField } from "@/utils/formField";
 import { Validators } from "@/utils/validation";
-import { Timestamp, doc, getDoc, setDoc } from "@firebase/firestore";
+import { Timestamp, doc, getDoc, setDoc } from "firebase/firestore";
 
 const STOCK_TRANSFER_LABEL = "Stock Transfer";
 const STOCK_TRANSFER_WORK_DESCRIPTION_ID = "stock-transfer";
@@ -40,10 +39,20 @@ const STOCK_TRANSFER_PRODUCT_TYPE_ID = "stock-transfer";
 const buildStockTransferAreaId = (companyId: string) =>
   `${companyId}_stock-transfer`;
 
-interface FormField {
-  value: string;
-  error: string;
-  touched: boolean;
+const isStockTransferName = (name: string) =>
+  name.trim().toLowerCase() === STOCK_TRANSFER_LABEL.toLowerCase();
+
+function findStockTransferId(options: LookupOption[]): string | undefined {
+  return options.find((o) => isStockTransferName(o.name))?.id;
+}
+
+/** Adds a "Stock Transfer" option unless the list already has one. */
+function withStockTransferOption(
+  options: LookupOption[],
+  id: string,
+): LookupOption[] {
+  const exists = options.some((o) => o.id === id || isStockTransferName(o.name));
+  return exists ? options : [...options, { id, name: STOCK_TRANSFER_LABEL }];
 }
 
 interface FormState {
@@ -61,12 +70,6 @@ interface FormState {
   reason3ProduceId: FormField;
 }
 
-const createInitialField = (value = ""): FormField => ({
-  value,
-  error: "",
-  touched: false,
-});
-
 const initialFormState: FormState = {
   orderNumber: createInitialField(),
   dispenseFrom: createInitialField("storage_unit"),
@@ -81,14 +84,6 @@ const initialFormState: FormState = {
   reason2WorkDescriptionId: createInitialField(),
   reason3ProduceId: createInitialField(),
 };
-
-interface UnitInfo {
-  name: string;
-  currentBalance: number;
-  currentPrice: number;
-  tankSize?: number;
-  fuelType?: string;
-}
 
 interface VehicleInfo {
   registration: string;
@@ -138,102 +133,56 @@ export function NewDispenseScreen({
   const productTypes = useLookupStore((s) => s.productTypes);
 
   const isDispenseFromStorage = form.dispenseFrom.value === "storage_unit";
-  const isDispenseFromTransfer = form.dispenseFrom.value === "transfer_unit";
   const isDispatchToTransferUnit = form.dispatchTo.value === "transfer_unit";
   const isDispatchToUsageVehicle = form.dispatchTo.value === "usage_vehicle";
   const isStockTransferDispense =
     isDispenseFromStorage && isDispatchToTransferUnit;
 
-  // ── Stock Transfer sentinel lookups ────────────────────────────────────
-  const stockTransferAreaId = useMemo(() => {
-    const existing = areas.find(
-      (a) => a.name.trim().toLowerCase() === STOCK_TRANSFER_LABEL.toLowerCase(),
-    );
-    return existing?.id || buildStockTransferAreaId(companyId ?? "");
-  }, [areas, companyId]);
+  // A stock transfer records "Stock Transfer" as its area, work description,
+  // and produce. Reuse the company's own entry when one exists.
+  const stockTransferAreaId =
+    findStockTransferId(areas) ?? buildStockTransferAreaId(companyId ?? "");
+  const stockTransferWorkDescriptionId =
+    findStockTransferId(workDescriptions) ?? STOCK_TRANSFER_WORK_DESCRIPTION_ID;
+  const stockTransferProductTypeId =
+    findStockTransferId(productTypes) ?? STOCK_TRANSFER_PRODUCT_TYPE_ID;
 
-  const stockTransferWorkDescriptionId = useMemo(() => {
-    const existing = workDescriptions.find(
-      (w) => w.name.trim().toLowerCase() === STOCK_TRANSFER_LABEL.toLowerCase(),
-    );
-    return existing?.id || STOCK_TRANSFER_WORK_DESCRIPTION_ID;
-  }, [workDescriptions]);
-
-  const stockTransferProductTypeId = useMemo(() => {
-    const existing = productTypes.find(
-      (p) => p.name.trim().toLowerCase() === STOCK_TRANSFER_LABEL.toLowerCase(),
-    );
-    return existing?.id || STOCK_TRANSFER_PRODUCT_TYPE_ID;
-  }, [productTypes]);
-
-  // Area options: company areas only for normal dispenses.
-  // Stock Transfer is injected only for storage -> transfer unit flows
-  // (and only when it is not already a real area doc).
-  const areaOptions = useMemo(() => {
-    if (!isStockTransferDispense) return areas;
-    const exists = areas.some(
-      (a) =>
-        a.id === stockTransferAreaId ||
-        a.name.trim().toLowerCase() === STOCK_TRANSFER_LABEL.toLowerCase(),
-    );
-    return exists
-      ? areas
-      : [...areas, { id: stockTransferAreaId, name: STOCK_TRANSFER_LABEL }];
-  }, [areas, isStockTransferDispense, stockTransferAreaId]);
-
-  // workDescriptions / productTypes come from companyProfile string arrays.
-  // Never invent "Stock Transfer" there for normal vehicle dispenses — that
-  // made rip/haver look like two options with a fake Stock Transfer row.
-  const workDescriptionOptions = useMemo(() => {
-    if (!isStockTransferDispense) return workDescriptions;
-    const exists = workDescriptions.some(
-      (w) =>
-        w.id === stockTransferWorkDescriptionId ||
-        w.name.trim().toLowerCase() === STOCK_TRANSFER_LABEL.toLowerCase(),
-    );
-    return exists
-      ? workDescriptions
-      : [
-          ...workDescriptions,
-          { id: stockTransferWorkDescriptionId, name: STOCK_TRANSFER_LABEL },
-        ];
-  }, [
-    workDescriptions,
-    isStockTransferDispense,
-    stockTransferWorkDescriptionId,
-  ]);
-
-  const productTypeOptions = useMemo(() => {
-    if (!isStockTransferDispense) return productTypes;
-    const exists = productTypes.some(
-      (p) =>
-        p.id === stockTransferProductTypeId ||
-        p.name.trim().toLowerCase() === STOCK_TRANSFER_LABEL.toLowerCase(),
-    );
-    return exists
-      ? productTypes
-      : [
-          ...productTypes,
-          { id: stockTransferProductTypeId, name: STOCK_TRANSFER_LABEL },
-        ];
-  }, [productTypes, isStockTransferDispense, stockTransferProductTypeId]);
+  // The "Stock Transfer" choice only appears in the reason dropdowns for a
+  // stock transfer, never for a normal vehicle dispense.
+  const areaOptions = useMemo(
+    () =>
+      isStockTransferDispense
+        ? withStockTransferOption(areas, stockTransferAreaId)
+        : areas,
+    [areas, isStockTransferDispense, stockTransferAreaId],
+  );
+  const workDescriptionOptions = useMemo(
+    () =>
+      isStockTransferDispense
+        ? withStockTransferOption(workDescriptions, stockTransferWorkDescriptionId)
+        : workDescriptions,
+    [workDescriptions, isStockTransferDispense, stockTransferWorkDescriptionId],
+  );
+  const productTypeOptions = useMemo(
+    () =>
+      isStockTransferDispense
+        ? withStockTransferOption(productTypes, stockTransferProductTypeId)
+        : productTypes,
+    [productTypes, isStockTransferDispense, stockTransferProductTypeId],
+  );
 
   const didEnsureAreaRef = useRef(false);
 
-  // Seed the "Stock Transfer" area doc once, only when actually needed —
-  // mirrors web's ensureLookups, but only for the collection RN genuinely
-  // reads (areas). workDescriptions/productTypes are intentionally left
-  // untouched — see note above.
+  // Areas are their own collection, so the first stock transfer creates a
+  // real "Stock Transfer" area for the company. Work descriptions and produce
+  // live on the company profile and are not written here.
   useEffect(() => {
     if (!isStockTransferDispense || didEnsureAreaRef.current || !companyId) {
       return;
     }
     didEnsureAreaRef.current = true;
 
-    const shouldSeedArea = !areas.some(
-      (a) => a.name.trim().toLowerCase() === STOCK_TRANSFER_LABEL.toLowerCase(),
-    );
-    if (!shouldSeedArea) return;
+    if (areas.some((a) => isStockTransferName(a.name))) return;
 
     const seedArea = async () => {
       try {
@@ -261,8 +210,8 @@ export function NewDispenseScreen({
     void seedArea();
   }, [isStockTransferDispense, areas, companyId, stockTransferAreaId]);
 
-  // Lock reason fields to Stock Transfer for that flow; clear the sentinel
-  // values again when switching back to a normal vehicle dispense.
+  // Lock the reason fields to Stock Transfer for that flow, and clear them
+  // again when the user switches back to a vehicle dispense.
   useEffect(() => {
     if (isStockTransferDispense) {
       setForm((prev) => ({
@@ -295,8 +244,7 @@ export function NewDispenseScreen({
         sentinelId: string,
       ): FormField => {
         const isSentinel =
-          field.value === sentinelId ||
-          field.value.toLowerCase() === STOCK_TRANSFER_LABEL.toLowerCase();
+          field.value === sentinelId || isStockTransferName(field.value);
         return isSentinel ? createInitialField() : field;
       };
 
@@ -320,98 +268,18 @@ export function NewDispenseScreen({
     stockTransferProductTypeId,
   ]);
 
-  // ── Unit selection ──────────────────────────────────────────────────────
   const unitOptions = isDispenseFromStorage ? storageUnits : transferUnits;
+  const selectedUnit = useUnitDetails(form.unitId.value);
 
-  const [selectedUnit, setSelectedUnit] = useState<UnitInfo | null>(null);
-
-  useEffect(() => {
-    const unitId = form.unitId.value;
-    if (!unitId) {
-      setSelectedUnit(null);
-      return;
-    }
-
-    let cancelled = false;
-
-    const fetchUnit = async () => {
-      try {
-        const unitDoc = await getDoc(doc(db, "units", unitId));
-        if (cancelled) return;
-        if (unitDoc.exists()) {
-          const data = unitDoc.data();
-          setSelectedUnit({
-            name: data.name || "",
-            currentBalance: data.currentBalance ?? 0,
-            currentPrice: data.currentPrice ?? 0,
-            tankSize: data.tankSize,
-            fuelType: data.fuelType,
-          });
-        } else {
-          setSelectedUnit(null);
-        }
-      } catch (err) {
-        console.error("Failed to fetch unit balance:", err);
-        setSelectedUnit(null);
-      }
-    };
-
-    fetchUnit();
-    return () => {
-      cancelled = true;
-    };
-  }, [form.unitId.value]);
-
-  // ── Destination transfer unit (dispatchTo === transfer_unit) ──────────
+  // On a stock transfer, vehicleId holds the destination transfer unit's id.
   const destinationUnitOptions = useMemo(
     () => transferUnits.filter((u) => u.id !== form.unitId.value),
     [transferUnits, form.unitId.value],
   );
+  const destinationUnit = useUnitDetails(
+    isDispatchToTransferUnit ? form.vehicleId.value : undefined,
+  );
 
-  const [destinationUnit, setDestinationUnit] = useState<UnitInfo | null>(null);
-
-  useEffect(() => {
-    if (!isDispatchToTransferUnit) {
-      setDestinationUnit(null);
-      return;
-    }
-    const destId = form.vehicleId.value;
-    if (!destId) {
-      setDestinationUnit(null);
-      return;
-    }
-
-    let cancelled = false;
-
-    const fetchDestination = async () => {
-      try {
-        const unitDoc = await getDoc(doc(db, "units", destId));
-        if (cancelled) return;
-        if (unitDoc.exists()) {
-          const data = unitDoc.data();
-          setDestinationUnit({
-            name: data.name || "",
-            currentBalance: data.currentBalance ?? 0,
-            currentPrice: data.currentPrice ?? 0,
-            tankSize: data.tankSize,
-            fuelType: data.fuelType,
-          });
-        } else {
-          setDestinationUnit(null);
-        }
-      } catch (err) {
-        console.error("Failed to fetch destination unit:", err);
-        setDestinationUnit(null);
-      }
-    };
-
-    fetchDestination();
-    return () => {
-      cancelled = true;
-    };
-  }, [isDispatchToTransferUnit, form.vehicleId.value]);
-
-  // ── Vehicle selection (dispatchTo === usage_vehicle) ───────────────────
   const [selectedVehicle, setSelectedVehicle] = useState<VehicleInfo | null>(
     null,
   );
@@ -468,7 +336,6 @@ export function NewDispenseScreen({
     };
   }, [isDispatchToUsageVehicle, form.vehicleId.value]);
 
-  // ── Validation warnings ─────────────────────────────────────────────────
   const [warnings, setWarnings] = useState<string[]>([]);
 
   useEffect(() => {
@@ -512,7 +379,6 @@ export function NewDispenseScreen({
     destinationUnit,
   ]);
 
-  // ── Field helpers ───────────────────────────────────────────────────────
   const updateField = (fieldName: keyof FormState, value: string) => {
     setForm((prev) => {
       const newForm: FormState = {
@@ -543,7 +409,7 @@ export function NewDispenseScreen({
     value: string,
   ) => {
     setForm((prev) => {
-      const error = validateField(fieldName, value); // validate the NEW value directly
+      const error = validateField(fieldName, value);
       const newForm: FormState = {
         ...prev,
         [fieldName]: { value, error, touched: true },
@@ -790,16 +656,14 @@ export function NewDispenseScreen({
       try {
         await recalcUnitTransactions(companyId, form.unitId.value);
         if (isDispatchToTransferUnit && form.vehicleId.value) {
-          // form.vehicleId.value holds the destination transfer unit's id in this flow
           await recalcUnitTransactions(companyId, form.vehicleId.value);
         }
       } catch (err) {
-        console.warn("[recalc] Post-dispense recalculation issue:", err);
+        console.warn("Balance recalculation after dispense failed:", err);
       }
 
-      // Record history from the written tx(s). Multi-batch FIFO splits write
-      // several docs — merge them so app history shows the full litres and
-      // final closing balance, not only the first batch slice.
+      // A dispense that spans several FIFO batches is saved as one
+      // transaction per batch. Merge them into a single history entry.
       try {
         const transactionIds = Array.isArray(transactionResult)
           ? transactionResult
@@ -859,8 +723,6 @@ export function NewDispenseScreen({
     setShowSuccessModal(false);
     setForm(initialFormState);
     setCurrentStep(1);
-    setSelectedUnit(null);
-    setDestinationUnit(null);
     setSelectedVehicle(null);
     userTouchedKmRef.current = false;
     prevVehicleIdRef.current = "";
@@ -871,9 +733,8 @@ export function NewDispenseScreen({
     setSavedTransactionId(null);
   };
 
-  // ── Steps ────────────────────────────────────────────────────────────────
   const renderStep1 = () => (
-    <View style={styles.stepContent}>
+    <View style={wizardStyles.stepContent}>
       <Dropdown
         label="Dispense From"
         value={form.dispenseFrom.value}
@@ -900,23 +761,18 @@ export function NewDispenseScreen({
       />
 
       {selectedUnit && (
-        <View style={infoBoxStyles.container}>
-          <Text style={infoBoxStyles.text}>
+        <InfoBox>
+          <InfoLine>
             Available:{" "}
-            <Text style={infoBoxStyles.bold}>
-              {selectedUnit.currentBalance}L
-            </Text>{" "}
-            at{" "}
-            <Text style={infoBoxStyles.bold}>
+            <InfoEmphasis>{selectedUnit.currentBalance}L</InfoEmphasis> at{" "}
+            <InfoEmphasis>
               R{selectedUnit.currentPrice.toFixed(2)}/L
-            </Text>
-          </Text>
-          {selectedUnit.fuelType && (
-            <Text style={infoBoxStyles.textMuted}>
-              Fuel Type: {selectedUnit.fuelType}
-            </Text>
-          )}
-        </View>
+            </InfoEmphasis>
+          </InfoLine>
+          {selectedUnit.fuelType ? (
+            <InfoMuted spaced>Fuel Type: {selectedUnit.fuelType}</InfoMuted>
+          ) : null}
+        </InfoBox>
       )}
 
       <Dropdown
@@ -939,7 +795,6 @@ export function NewDispenseScreen({
 
       {isDispatchToTransferUnit && (
         <>
-          {console.log("destinationUnitOptions:", destinationUnitOptions)}
           <Dropdown
             label="Transfer Unit (Destination)"
             value={form.vehicleId.value}
@@ -955,19 +810,17 @@ export function NewDispenseScreen({
           />
 
           {destinationUnit && (
-            <View style={infoBoxStyles.container}>
-              <Text style={infoBoxStyles.text}>
+            <InfoBox>
+              <InfoLine>
                 Current:{" "}
-                <Text style={infoBoxStyles.bold}>
-                  {destinationUnit.currentBalance}L
-                </Text>
-              </Text>
+                <InfoEmphasis>{destinationUnit.currentBalance}L</InfoEmphasis>
+              </InfoLine>
               {destinationUnit.tankSize ? (
-                <Text style={infoBoxStyles.textMuted}>
+                <InfoMuted spaced>
                   Tank Size: {destinationUnit.tankSize}L
-                </Text>
+                </InfoMuted>
               ) : null}
-            </View>
+            </InfoBox>
           )}
         </>
       )}
@@ -976,7 +829,6 @@ export function NewDispenseScreen({
         label="Order Number"
         value={form.orderNumber.value}
         onChangeText={(text) => updateField("orderNumber", text)}
-        onBlur={() => {}}
         placeholder="Enter order number"
         icon="receipt-outline"
         optional
@@ -985,7 +837,7 @@ export function NewDispenseScreen({
   );
 
   const renderStep2 = () => (
-    <View style={styles.stepContent}>
+    <View style={wizardStyles.stepContent}>
       {isDispatchToUsageVehicle ? (
         <>
           <Dropdown
@@ -1003,9 +855,9 @@ export function NewDispenseScreen({
           />
 
           {selectedVehicle && (
-            <Text style={infoBoxStyles.textMuted}>
+            <InfoMuted spaced>
               Vehicle Type: {selectedVehicle.vehicleType}
-            </Text>
+            </InfoMuted>
           )}
 
           <FormInput
@@ -1037,22 +889,13 @@ export function NewDispenseScreen({
           />
         </>
       ) : (
-        <View style={styles.infoCard}>
-          <Ionicons
-            name="information-circle-outline"
-            size={24}
-            color={Colors.primary}
-          />
-          <Text style={styles.infoText}>
-            Vehicle details are not required for a stock transfer.
-          </Text>
-        </View>
+        <NoticeCard message="Vehicle details are not required for a stock transfer." />
       )}
     </View>
   );
 
   const renderStep3 = () => (
-    <View style={styles.stepContent}>
+    <View style={wizardStyles.stepContent}>
       <Dropdown
         label="Area"
         value={form.reason1AreaId.value}
@@ -1103,15 +946,15 @@ export function NewDispenseScreen({
       />
 
       {isStockTransferDispense && (
-        <Text style={infoBoxStyles.textMuted}>
+        <InfoMuted spaced>
           Reasons are locked to "Stock Transfer" for this dispense type.
-        </Text>
+        </InfoMuted>
       )}
     </View>
   );
 
   const renderStep4 = () => (
-    <View style={styles.stepContent}>
+    <View style={wizardStyles.stepContent}>
       <FormInput
         label="Litres Dispensed"
         value={form.quantity.value}
@@ -1123,20 +966,7 @@ export function NewDispenseScreen({
         keyboardType="numeric"
       />
 
-      {warnings.length > 0 && (
-        <View style={warningStyles.container}>
-          {warnings.map((warning, index) => (
-            <View key={index} style={warningStyles.row}>
-              <Ionicons
-                name="warning-outline"
-                size={16}
-                color={Colors.status.error}
-              />
-              <Text style={warningStyles.text}>{warning}</Text>
-            </View>
-          ))}
-        </View>
-      )}
+      <WarningList warnings={warnings} />
 
       <Dropdown
         label="Purpose"
@@ -1171,310 +1001,43 @@ export function NewDispenseScreen({
     }
   };
 
-  return (
-    <View style={styles.container}>
-      <WizardHeader title={STEP_TITLES[currentStep - 1]} onBack={handleBack} />
-      <StepIndicator currentStep={currentStep} totalSteps={4} />
-
-      <KeyboardAvoidingView
-        style={styles.keyboardView}
-        behavior={Platform.OS === "ios" ? "padding" : "height"}
-      >
-        <ScrollView
-          style={styles.scrollView}
-          contentContainerStyle={styles.scrollContent}
-          showsVerticalScrollIndicator={false}
-          keyboardShouldPersistTaps="handled"
-        >
-          {renderCurrentStep()}
-        </ScrollView>
-
-        <View style={styles.buttonContainer}>
-          {currentStep < 4 ? (
-            <TouchableOpacity style={styles.nextButton} onPress={handleNext}>
-              <Text style={styles.nextButtonText}>Next</Text>
-              <View style={styles.buttonIconRight}>
-                <Ionicons name="arrow-forward" size={22} color={Colors.white} />
-              </View>
-            </TouchableOpacity>
-          ) : (
-            <TouchableOpacity
-              style={[
-                styles.submitButton,
-                (isSubmitting ||
-                  Boolean(getQuantityBlocker(form.quantity.value))) &&
-                  styles.buttonDisabled,
-              ]}
-              onPress={handleSubmit}
-              disabled={
-                isSubmitting ||
-                Boolean(getQuantityBlocker(form.quantity.value))
-              }
-            >
-              <Text style={styles.submitButtonText}>
-                {isSubmitting ? "Submitting..." : "Submit Transaction"}
-              </Text>
-              <View style={styles.buttonIconRight}>
-                <Ionicons name="send" size={22} color={Colors.white} />
-              </View>
-            </TouchableOpacity>
-          )}
-        </View>
-      </KeyboardAvoidingView>
-
-      <SuccessModal
-        visible={showSuccessModal}
-        title="Transaction submitted successfully!"
-        message="Your fuel transaction has been recorded."
-        buttonText="Done"
-        onDone={handleSuccessModalDone}
-      />
-    </View>
-  );
-}
-
-interface FormInputProps {
-  label: string;
-  value: string;
-  onChangeText: (text: string) => void;
-  onBlur: () => void;
-  error?: string;
-  placeholder?: string;
-  icon?: keyof typeof Ionicons.glyphMap;
-  keyboardType?: "default" | "numeric" | "email-address" | "decimal-pad";
-  optional?: boolean;
-  multiline?: boolean;
-}
-
-function FormInput({
-  label,
-  value,
-  onChangeText,
-  onBlur,
-  error,
-  placeholder,
-  icon,
-  keyboardType = "default",
-  optional = false,
-  multiline = false,
-}: FormInputProps) {
-  const [isFocused, setIsFocused] = useState(false);
 
   return (
-    <View style={inputStyles.container}>
-      <View style={inputStyles.labelRow}>
-        <Text style={inputStyles.label}>{label}</Text>
-        {optional && <Text style={inputStyles.optional}>(Optional)</Text>}
-      </View>
-      <View
-        style={[
-          inputStyles.inputContainer,
-          isFocused && inputStyles.inputContainerFocused,
-          error && inputStyles.inputContainerError,
-          multiline && inputStyles.inputContainerMultiline,
-        ]}
-      >
-        {icon && (
-          <Ionicons
-            name={icon}
-            size={20}
-            color={
-              error
-                ? Colors.status.error
-                : isFocused
-                  ? Colors.primary
-                  : Colors.text.light
-            }
-            style={inputStyles.icon}
+    <WizardScreen
+      title={STEP_TITLES[currentStep - 1]}
+      currentStep={currentStep}
+      totalSteps={4}
+      onBack={handleBack}
+      footer={
+        currentStep < 4 ? (
+          <WizardActionButton
+            label="Next"
+            icon="arrow-forward"
+            onPress={handleNext}
           />
-        )}
-        <TextInput
-          style={[
-            inputStyles.textInput,
-            multiline && inputStyles.textInputMultiline,
-          ]}
-          value={value}
-          onChangeText={onChangeText}
-          onFocus={() => setIsFocused(true)}
-          onBlur={() => {
-            setIsFocused(false);
-            onBlur();
-          }}
-          placeholder={placeholder}
-          placeholderTextColor={Colors.text.light}
-          keyboardType={keyboardType}
-          autoCapitalize="none"
-          multiline={multiline}
-          numberOfLines={multiline ? 3 : 1}
-          textAlignVertical={multiline ? "top" : "center"}
+        ) : (
+          <WizardActionButton
+            label={isSubmitting ? "Submitting..." : "Submit Transaction"}
+            icon="send"
+            variant="submit"
+            onPress={handleSubmit}
+            disabled={
+              isSubmitting || Boolean(getQuantityBlocker(form.quantity.value))
+            }
+          />
+        )
+      }
+      overlay={
+        <SuccessModal
+          visible={showSuccessModal}
+          title="Transaction submitted successfully!"
+          message="Your fuel transaction has been recorded."
+          buttonText="Done"
+          onDone={handleSuccessModalDone}
         />
-      </View>
-      {error ? (
-        <View style={inputStyles.errorContainer}>
-          <Ionicons name="alert-circle" size={14} color={Colors.status.error} />
-          <Text style={inputStyles.errorText}>{error}</Text>
-        </View>
-      ) : null}
-    </View>
+      }
+    >
+      {renderCurrentStep()}
+    </WizardScreen>
   );
 }
-
-const inputStyles = StyleSheet.create({
-  container: { marginBottom: Spacing.lg },
-  labelRow: {
-    flexDirection: "row",
-    alignItems: "center",
-    marginBottom: Spacing.xs,
-  },
-  label: { ...Typography.bodySemiBold, color: Colors.text.primary },
-  optional: {
-    ...Typography.caption,
-    color: Colors.text.light,
-    marginLeft: Spacing.xs,
-  },
-  inputContainer: {
-    flexDirection: "row",
-    alignItems: "center",
-    backgroundColor: Colors.white,
-    borderWidth: 1,
-    borderColor: Colors.border.default,
-    borderRadius: BorderRadius.lg,
-    paddingHorizontal: Spacing.md,
-    minHeight: 52,
-  },
-  inputContainerFocused: { borderColor: Colors.primary, borderWidth: 2 },
-  inputContainerError: { borderColor: Colors.status.error },
-  inputContainerMultiline: {
-    alignItems: "flex-start",
-    minHeight: 100,
-    paddingVertical: Spacing.sm,
-  },
-  icon: { marginRight: Spacing.sm },
-  textInput: {
-    flex: 1,
-    ...Typography.body,
-    color: Colors.text.primary,
-    paddingVertical: Spacing.md,
-    outlineStyle: "none",
-  } as any,
-  textInputMultiline: { paddingTop: Spacing.xs },
-  errorContainer: {
-    flexDirection: "row",
-    alignItems: "center",
-    marginTop: Spacing.xs,
-    paddingHorizontal: Spacing.xs,
-  },
-  errorText: {
-    ...Typography.caption,
-    color: Colors.status.error,
-    marginLeft: Spacing.xs,
-  },
-});
-
-const infoBoxStyles = StyleSheet.create({
-  container: {
-    padding: Spacing.md,
-    backgroundColor: "#EBF5FF",
-    borderRadius: BorderRadius.md,
-    marginBottom: Spacing.lg,
-  },
-  text: { ...Typography.body, color: "#1E40AF" },
-  textMuted: {
-    ...Typography.caption,
-    color: "#2563EB",
-    marginTop: 2,
-    marginBottom: Spacing.md,
-  },
-  bold: { fontWeight: "700" },
-});
-
-const warningStyles = StyleSheet.create({
-  container: {
-    backgroundColor: "#FEF9C3",
-    borderColor: "#FDE68A",
-    borderWidth: 1,
-    borderRadius: BorderRadius.md,
-    padding: Spacing.sm,
-    marginBottom: Spacing.md,
-  },
-  row: { flexDirection: "row", alignItems: "flex-start", marginBottom: 4 },
-  text: {
-    ...Typography.caption,
-    color: "#92400E",
-    marginLeft: Spacing.xs,
-    flex: 1,
-  },
-});
-
-const styles = StyleSheet.create({
-  container: { flex: 1, backgroundColor: Colors.surface },
-  keyboardView: { flex: 1 },
-  scrollView: { flex: 1 },
-  scrollContent: { padding: Spacing.lg, paddingBottom: Spacing.huge },
-  stepContent: {
-    backgroundColor: Colors.white,
-    borderRadius: BorderRadius.xl,
-    padding: Spacing.lg,
-    shadowColor: "#000",
-    shadowOffset: { width: 0, height: 2 },
-    shadowOpacity: 0.05,
-    shadowRadius: 8,
-    elevation: 2,
-  },
-  infoCard: {
-    flexDirection: "row",
-    alignItems: "center",
-    backgroundColor: Colors.background.subtle,
-    borderRadius: BorderRadius.lg,
-    padding: Spacing.lg,
-  },
-  infoText: {
-    ...Typography.body,
-    color: Colors.text.secondary,
-    marginLeft: Spacing.md,
-    flex: 1,
-  },
-  buttonContainer: {
-    padding: Spacing.lg,
-    paddingBottom: Spacing.xl,
-    backgroundColor: Colors.white,
-    borderTopWidth: 1,
-    borderTopColor: Colors.border.light,
-  },
-  nextButton: {
-    backgroundColor: Colors.primary,
-    flexDirection: "row",
-    alignItems: "center",
-    justifyContent: "center",
-    paddingVertical: Spacing.xl,
-    paddingHorizontal: Spacing.xl,
-    borderRadius: BorderRadius.lg,
-    minHeight: 58,
-    position: "relative",
-  },
-  nextButtonText: {
-    ...Typography.button,
-    color: Colors.white,
-    fontSize: 18,
-    fontWeight: "600",
-  },
-  submitButton: {
-    backgroundColor: Colors.secondary,
-    flexDirection: "row",
-    alignItems: "center",
-    justifyContent: "center",
-    paddingVertical: Spacing.xl,
-    paddingHorizontal: Spacing.xl,
-    borderRadius: BorderRadius.lg,
-    minHeight: 58,
-    position: "relative",
-  },
-  submitButtonText: {
-    ...Typography.button,
-    color: Colors.white,
-    fontSize: 18,
-    fontWeight: "600",
-  },
-  buttonIconRight: { position: "absolute", right: Spacing.xl },
-  buttonDisabled: { opacity: 0.6 },
-});

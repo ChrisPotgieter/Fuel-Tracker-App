@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react';
-import { View, StyleSheet } from 'react-native';
+import { View } from 'react-native';
 import Svg, {
   Rect,
   Circle,
@@ -12,6 +12,7 @@ import Svg, {
   ClipPath,
   G,
 } from 'react-native-svg';
+import { styles } from "./TankGaugeSVG.styles";
 
 interface TankGaugeSVGProps {
   percentage: number;
@@ -191,10 +192,3 @@ export function TankGaugeSVG({
     </View>
   );
 }
-
-const styles = StyleSheet.create({
-  container: {
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-});

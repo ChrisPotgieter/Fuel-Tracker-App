@@ -1,12 +1,26 @@
-import { Slot } from "expo-router";
+import { Slot, useRouter, useSegments } from "expo-router";
 import { useEffect } from "react";
-import { userAuthStore } from "../stores/userAuthStore";
+
+import { userAuthStore } from "@/stores/userAuthStore";
 
 export default function RootLayout() {
-  useEffect(() => {
-    const unsubscribe = userAuthStore.getState().init();
+  const router = useRouter();
+  const segments = useSegments();
+  const initialized = userAuthStore((s) => s.initialized);
+  const uid = userAuthStore((s) => s.uid);
 
-    return unsubscribe;
-  }, []);
+  useEffect(() => userAuthStore.getState().init(), []);
+
+  useEffect(() => {
+    if (!initialized) return;
+
+    const inAuthGroup = segments[0] === "(auth)";
+    if (!uid && !inAuthGroup) {
+      router.replace("/(auth)/login");
+    } else if (uid && inAuthGroup) {
+      router.replace("/(main)/home");
+    }
+  }, [initialized, uid, segments, router]);
+
   return <Slot />;
 }

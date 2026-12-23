@@ -1,13 +1,5 @@
-// src/hooks/useTankUnits.ts
-import { db } from "@/app/services/firebase";
-import {
-  collection,
-  getDocs,
-  limit,
-  orderBy,
-  query,
-  where,
-} from "firebase/firestore";
+import { db } from "@/services";
+import { collection, getDocs, limit, orderBy, query, where } from "firebase/firestore";
 import { useEffect, useState } from "react";
 
 export interface TankUnit {

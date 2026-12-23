@@ -1,15 +1,11 @@
 import React from 'react';
-import {
-  View,
-  Text,
-  StyleSheet,
-  TouchableOpacity,
-} from 'react-native';
+import { View, Text, TouchableOpacity } from 'react-native';
 import { Ionicons, MaterialCommunityIcons } from '@expo/vector-icons';
 
 import { Colors } from '@/theme/colors';
-import { Spacing, BorderRadius } from '@/theme/spacing';
-import { Typography } from '@/theme/typography';
+
+
+import { styles } from "./TransactionCard.styles";
 
 export interface StorageTransaction {
   id: string;
@@ -98,12 +94,12 @@ export function StorageTransactionCard({ transaction, onPress }: StorageTransact
           
           <Text style={styles.date}>{transaction.date}</Text>
           
-          {transaction.vehicle && (
+          {transaction.vehicle ? (
             <View style={styles.detailRow}>
               <Ionicons name="car-outline" size={14} color={Colors.text.light} />
               <Text style={styles.detailText}>{transaction.vehicle}</Text>
             </View>
-          )}
+          ) : null}
         </View>
 
         {/* Right content - quantity */}
@@ -178,84 +174,3 @@ export function TransferTransactionCard({ transaction, onPress }: TransferTransa
     </TouchableOpacity>
   );
 }
-
-const styles = StyleSheet.create({
-  card: {
-    backgroundColor: Colors.white,
-    borderRadius: BorderRadius.lg,
-    marginBottom: Spacing.md,
-    shadowColor: '#000',
-    shadowOffset: { width: 0, height: 1 },
-    shadowOpacity: 0.05,
-    shadowRadius: 4,
-    elevation: 2,
-    borderWidth: 1,
-    borderColor: Colors.border.light,
-  },
-  cardContent: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    padding: Spacing.md,
-  },
-  iconCircle: {
-    width: 44,
-    height: 44,
-    borderRadius: 22,
-    alignItems: 'center',
-    justifyContent: 'center',
-    marginRight: Spacing.md,
-  },
-  middleContent: {
-    flex: 1,
-    marginRight: Spacing.sm,
-  },
-  topRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    marginBottom: 2,
-  },
-  unitName: {
-    ...Typography.bodySemiBold,
-    color: Colors.text.primary,
-    flex: 1,
-    marginRight: Spacing.sm,
-  },
-  typeBadge: {
-    paddingHorizontal: Spacing.sm,
-    paddingVertical: 2,
-    borderRadius: BorderRadius.sm,
-  },
-  typeText: {
-    fontSize: 9,
-    fontWeight: '700',
-    letterSpacing: 0.5,
-  },
-  date: {
-    ...Typography.caption,
-    color: Colors.text.light,
-    marginBottom: 4,
-  },
-  detailRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 6,
-    marginTop: 2,
-  },
-  detailText: {
-    ...Typography.caption,
-    color: Colors.text.secondary,
-  },
-  rightContent: {
-    alignItems: 'flex-end',
-  },
-  quantity: {
-    ...Typography.bodySemiBold,
-    fontSize: 15,
-  },
-  balance: {
-    ...Typography.caption,
-    color: Colors.text.light,
-    marginTop: 2,
-  },
-});

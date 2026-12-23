@@ -8,4 +8,5 @@ export type { DropdownOption } from './Dropdown';
 export { StepIndicator } from './StepIndicator';
 export { WizardHeader } from './WizardHeader';
 export { SuccessModal } from './SuccessModal';
+export { SegmentedControl } from './SegmentedControl';
 export * from './Icons';

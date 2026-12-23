@@ -1,31 +1,20 @@
 import { StatusBar } from "expo-status-bar";
 import { useState } from "react";
-import {
-  Dimensions,
-  Image,
-  ImageBackground,
-  KeyboardAvoidingView,
-  Platform,
-  ScrollView,
-  StyleSheet,
-  Text,
-  TouchableOpacity,
-  View,
-} from "react-native";
+import { Image, ImageBackground, KeyboardAvoidingView, Platform, ScrollView, Text, TouchableOpacity, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 import { Button } from "@/components/common/Button";
 import { BackArrowIcon, EmailIcon } from "@/components/common/Icons";
 import { Input } from "@/components/common/Input";
-import { Colors } from "@/theme/colors";
-import { Spacing } from "@/theme/spacing";
-import { Typography } from "@/theme/typography";
 
-const { height: SCREEN_HEIGHT, width: SCREEN_WIDTH } = Dimensions.get("window");
+import { Spacing } from "@/theme/spacing";
+
+import { styles } from "./ForgotPasswordScreen.styles";
 
 interface ForgotPasswordScreenProps {
   onBack?: () => void;
-  onSubmit?: (email: string) => void;
+  /** Sends the reset email. Reject with a readable message to show it on screen. */
+  onSubmit?: (email: string) => Promise<unknown>;
 }
 
 export function ForgotPasswordScreen({
@@ -34,17 +23,21 @@ export function ForgotPasswordScreen({
 }: ForgotPasswordScreenProps) {
   const [email, setEmail] = useState("");
   const [isSubmitted, setIsSubmitted] = useState(false);
+  const [isSending, setIsSending] = useState(false);
+  const [error, setError] = useState<string | null>(null);
   const insets = useSafeAreaInsets();
 
-  const handleSubmit = () => {
-    console.log("Reset password for:", email);
-    onSubmit?.(email);
-    setIsSubmitted(true);
-  };
-
-  const handleBack = () => {
-    console.log("Back to login pressed");
-    onBack?.();
+  const handleSubmit = async () => {
+    setError(null);
+    setIsSending(true);
+    try {
+      await onSubmit?.(email.trim());
+      setIsSubmitted(true);
+    } catch (err) {
+      setError(typeof err === "string" ? err : "Could not send the reset link.");
+    } finally {
+      setIsSending(false);
+    }
   };
 
   return (
@@ -100,11 +93,14 @@ export function ForgotPasswordScreen({
                     autoCapitalize="none"
                   />
 
+                  {error ? <Text style={styles.errorText}>{error}</Text> : null}
+
                   <Button
                     title="Send Reset Link"
                     onPress={handleSubmit}
                     style={styles.submitButton}
                     disabled={!email.trim()}
+                    loading={isSending}
                   />
                 </>
               ) : (
@@ -121,7 +117,7 @@ export function ForgotPasswordScreen({
                 </View>
               )}
 
-              <TouchableOpacity onPress={handleBack} style={styles.backButton}>
+              <TouchableOpacity onPress={onBack} style={styles.backButton}>
                 <BackArrowIcon />
                 <Text style={styles.backButtonText}>Back to Login</Text>
               </TouchableOpacity>
@@ -132,107 +128,3 @@ export function ForgotPasswordScreen({
     </ImageBackground>
   );
 }
-
-const styles = StyleSheet.create({
-  backgroundImage: {
-    flex: 1,
-    width: SCREEN_WIDTH,
-    height: SCREEN_HEIGHT,
-  },
-  keyboardView: {
-    flex: 1,
-  },
-  scrollContent: {
-    flexGrow: 1,
-    minHeight: SCREEN_HEIGHT,
-  },
-  content: {
-    flex: 1,
-    paddingHorizontal: Spacing.xxl,
-    justifyContent: "center",
-    paddingBottom: SCREEN_HEIGHT * 0.15,
-  },
-  logoContainer: {
-    alignItems: "center",
-    marginBottom: Spacing.huge,
-  },
-  logo: {
-    width: 260,
-    height: 180,
-  },
-  headerContainer: {
-    alignItems: "center",
-    marginBottom: Spacing.huge,
-  },
-  title: {
-    ...Typography.h2,
-    color: Colors.text.primary,
-    marginBottom: Spacing.sm,
-    fontWeight: "700",
-  },
-  subtitle: {
-    ...Typography.body,
-    color: Colors.text.secondary,
-    textAlign: "center",
-    paddingHorizontal: Spacing.lg,
-  },
-  formContainer: {
-    width: "100%",
-  },
-  submitButton: {
-    marginTop: Spacing.xxxl,
-  },
-  backButton: {
-    flexDirection: "row",
-    alignItems: "center",
-    justifyContent: "center",
-    marginTop: Spacing.xxl,
-    padding: Spacing.sm,
-  },
-  backButtonText: {
-    ...Typography.link,
-    color: Colors.primary,
-    marginLeft: Spacing.sm,
-  },
-  successContainer: {
-    alignItems: "center",
-    paddingVertical: Spacing.xxxl,
-  },
-  successIcon: {
-    width: 64,
-    height: 64,
-    borderRadius: 32,
-    backgroundColor: Colors.secondary,
-    alignItems: "center",
-    justifyContent: "center",
-    marginBottom: Spacing.xl,
-  },
-  checkmark: {
-    width: 28,
-    height: 28,
-    alignItems: "center",
-    justifyContent: "center",
-  },
-  checkmarkShort: {
-    position: "absolute",
-    width: 10,
-    height: 3,
-    backgroundColor: Colors.white,
-    borderRadius: 1.5,
-    transform: [{ rotate: "45deg" }, { translateX: -6 }, { translateY: 4 }],
-  },
-  checkmarkLong: {
-    position: "absolute",
-    width: 18,
-    height: 3,
-    backgroundColor: Colors.white,
-    borderRadius: 1.5,
-    transform: [{ rotate: "-45deg" }, { translateX: 2 }, { translateY: 0 }],
-  },
-  successText: {
-    ...Typography.body,
-    color: Colors.text.secondary,
-    textAlign: "center",
-    paddingHorizontal: Spacing.lg,
-  },
-});

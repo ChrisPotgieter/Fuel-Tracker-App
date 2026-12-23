@@ -2,7 +2,7 @@ import { LoginScreen } from "@/screens/Auth/LoginScreen";
 
 import { router } from "expo-router";
 import { useState } from "react";
-import AuthService from "../services/authService";
+import { AuthService } from "@/services";
 
 export default function Login() {
   const [error, setError] = useState<string | null>(null);

@@ -1,9 +1,10 @@
 import React from 'react';
-import { View, ActivityIndicator, StyleSheet, Text } from 'react-native';
+import { View, ActivityIndicator, Text } from 'react-native';
 
 import { Colors } from '@/theme/colors';
-import { Typography } from '@/theme/typography';
-import { Spacing } from '@/theme/spacing';
+
+
+import { styles } from "./Loading.styles";
 
 interface LoadingProps {
   size?: 'small' | 'large';
@@ -21,7 +22,7 @@ export function Loading({
   const content = (
     <>
       <ActivityIndicator size={size} color={color} />
-      {message && <Text style={styles.message}>{message}</Text>}
+      {message ? <Text style={styles.message}>{message}</Text> : null}
     </>
   );
 
@@ -31,23 +32,3 @@ export function Loading({
 
   return <View style={styles.container}>{content}</View>;
 }
-
-const styles = StyleSheet.create({
-  container: {
-    padding: Spacing.xl,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  fullScreen: {
-    flex: 1,
-    alignItems: 'center',
-    justifyContent: 'center',
-    backgroundColor: Colors.background,
-  },
-  message: {
-    ...Typography.body,
-    color: Colors.text.secondary,
-    marginTop: Spacing.md,
-    textAlign: 'center',
-  },
-});
